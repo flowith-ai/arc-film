@@ -1,0 +1,69 @@
+{
+  "name": "Arc Film",
+  "slug": "arc-film",
+  "version": "1.1.0",
+  "category": "video",
+  "description": "Create a 20–30 second beat-synced bilingual film about any subject from a researched shot list, generated stills/action clips, and original or licensed music.",
+  "license": "MIT (code and documentation). Example films: generated with Flowith models, not MIT. See README and THIRD-PARTY-LICENSES.md.",
+  "inputs": {
+    "subject": {
+      "type": "string",
+      "required": true,
+      "examples": [
+        "coffee",
+        "a specific camera model",
+        "our company",
+        "a school",
+        "Harbin"
+      ]
+    },
+    "optionalDescription": {
+      "type": "string",
+      "required": false
+    },
+    "optionalReferencePhotos": {
+      "type": "image[]",
+      "required": false,
+      "rights": "Use as references unless direct-use permission is explicit."
+    },
+    "shots": {
+      "type": "json",
+      "required": true,
+      "description": "30+ researched details with bilingual titles, image/video paths, and prompts."
+    },
+    "music": {
+      "type": "audio",
+      "required": true,
+      "durationSeconds": "20-30",
+      "description": "Original or licensed score."
+    },
+    "aspect": {
+      "type": "enum",
+      "values": [
+        "16:9",
+        "9:16"
+      ],
+      "default": "16:9"
+    },
+    "language": {
+      "type": "enum",
+      "values": [
+        "zh",
+        "en",
+        "both"
+      ],
+      "default": "zh"
+    }
+  },
+  "command": "python3 scripts/render.py --shots <manifest> --aspect <16:9|9:16> --language <zh|en|both> --out <mp4>",
+  "outputs": [
+    "H.264 MP4",
+    "timing.json",
+    "audio beat estimate",
+    "adaptive title scrim",
+    "animated stills"
+  ],
+  "community": "https://flowith.io/community/arc-film-one-word-one-promo-film",
+  "demo": "python3 scripts/make_demo.py && python3 scripts/render.py --language both",
+  "style": "docs/STYLE.md"
+}

@@ -81,3 +81,9 @@ python3 scripts/render.py --shots examples/<你的项目>/shots.json --aspect 16
 - **哈尔滨示例片**：由 Flowith 上的模型（Nano Banana 3、Magi-2、Seed Audio）生成，不适用 MIT 许可，使用时遵循相应服务条款。
 - **演示片的图和配乐**：由 `scripts/make_demo.py` 在你自己的电脑上生成，归你。
 - **字体**：项目不附带。Noto Serif CJK 和 Inter 采用 SIL Open Font License 1.1，见 [`fonts/README.md`](fonts/README.md)。运行时依赖的许可见 [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)。
+
+## 贡献者
+
+<a href="https://github.com/MBreakduGA"><img src="https://github.com/MBreakduGA.png" width="60" alt="MBreakduGA"></a>
+
+- [@MBreakduGA](https://github.com/MBreakduGA)

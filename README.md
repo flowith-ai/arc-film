@@ -116,3 +116,9 @@ The same skill runs as a Flowith Community template. Type one word in "What to f
 - **Harbin example films:** generated with Flowith models (Nano Banana 3, Magi-2, Seed Audio). They are not covered by the MIT license; use them as allowed by those services' terms.
 - **Demo frames and score:** produced by `scripts/make_demo.py` on your machine, so they are yours.
 - **Fonts:** not bundled. Noto Serif CJK and Inter are under the SIL Open Font License 1.1; see [`fonts/README.md`](fonts/README.md). Runtime dependency notices are in [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
+
+## Contributors
+
+<a href="https://github.com/MBreakduGA"><img src="https://github.com/MBreakduGA.png" width="60" alt="MBreakduGA"></a>
+
+- [@MBreakduGA](https://github.com/MBreakduGA)

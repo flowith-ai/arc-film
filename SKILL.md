@@ -2,6 +2,18 @@
 
 Use this workflow for a 20–30 second film about **anything**: a city, school, company, product, coffee, camera, organization, person, craft, or idea. The arc is a visual editing device; it does not constrain the subject to travel or places.
 
+## Time budget (about 2 hours)
+
+| By | Done |
+| --- | --- |
+| 30 min | Research, the motif and the full shot list (`shots.json` draft) |
+| 40 min | The first still generated and checked |
+| 75 min | Every still and the score |
+| 95 min | The 4–5 motion clips |
+| 120 min | Rendered, checked against `docs/STYLE.md` § 8, handed over |
+
+`docs/STYLE.md` is the style reference: do not study other films frame by frame. Look at each picture once, and check sets of pictures on one contact sheet, not file by file. If a step runs 15 minutes past its mark, cut scope (fewer shots, fewer motion clips) instead of polishing.
+
 ## 1. Understand the subject and gather real details
 
 - Clarify the exact subject/version, audience, language, frame, length, and tone from the request. A “camera” needs its exact model/generation; a coffee needs its variety, origin, roast, or preparation; a company needs its brand, work, people, products, and claims; a school needs the named campus, traditions, spaces, and programs. Never swap in a generic or newer model when the prompt names a specific one.
@@ -36,6 +48,31 @@ The motif can be an arc, circle, arch, bowl, wheel, roofline, loop, or another r
 - For identity-sensitive subjects, use allowed references and state invariants precisely: exact camera body/lens layout, product generation, brand color, building silhouette, label text, or package shape. For company/school scenes, avoid depicting identifiable staff or students without permission.
 - Choose 4–5 shots for simple, readable physical action: steam, pouring, assembling, opening, rotating, skating, or another action that naturally belongs to the subject. Use one action per generated video shot, with a clear start/end state.
 - Record model/provider, exact prompt, reference inputs, output, and credits spent. Keep the prompt ledger beside the manifest.
+
+### On Flowith: the exact calls
+
+On a Flowith cloud run, generate with the canvas tools exactly as below; these calls were run and checked on 2026-12-19. **Send only the fields shown. Leave every other field out: never send `""`.** An empty string is refused and nothing starts.
+
+```jsonc
+// One still per shot: about 50 credits and a minute, 2720×1530. For 9:16 use "aspectRatio": "9:16".
+generate_image {"title": "07 Red egg", "prompt": "…", "model": "gemini-nano-banana-3", "aspectRatio": "16:9", "resolution": "2k"}
+
+// 4–5 motion shots from a still: about 320 credits for 4 s at 1080p, ready in 1–8 minutes.
+generate_video {"title": "07 Red egg, hand closes", "prompt": "one action, …", "model": "magi-2", "startFrame": "<the still's card ref>", "durationSeconds": 4, "resolution": "1080p", "generateAudio": false}
+
+// The score: about 90 credits. Ask for 2 s more than the film; it can come back a little short.
+generate_audio {"title": "Score", "prompt": "Original 24-second instrumental, 120 BPM, clear kick and percussion, …", "model": "bytedance/seed-audio-1.5", "kind": "music", "durationSeconds": 24}
+
+// Every call answers at once with a taskId and a card ref. Wait for each one:
+get_task {"taskId": "…", "waitSeconds": 50}
+```
+
+1. Generate **one** still first and look at it.
+2. Then start all the other stills and the score together, without waiting between calls.
+3. Wait on each `taskId` and download each result's `url` into `work/assets/` with `curl`. Render from those files.
+4. Use the still's `card` ref from step 1 as `startFrame` for the motion shots.
+5. If a call is refused, its message names the field. Fix only that field and send the call again.
+6. For real landmarks and products, use `edit_image` with the reference photo cards as `sources`. `generate_image` cannot see pictures.
 
 ## 5. Render in one command
 

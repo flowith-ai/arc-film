@@ -52,7 +52,14 @@ Decide per shot: **found** or **generated** (STYLE § 3). Found pictures carry t
 
 1. Download the original, at least 1600 px wide, into `work/assets/found/`.
 2. Run `python3 scripts/arc_guide.py fit work/assets/found/*.jpg --size <film size> --out work/fit`. It proposes the round thing as an `arc` and draws a preview: the cyan half-circle is where it thinks the curve is, the yellow box is what the film will show.
-3. Look at each preview once. If the circle is wrong, write the numbers yourself and check again with `--arc x,y,r`. Keep the photo only if `fit` says it **fills the frame** and is not enlarged much more than 1.5×. Otherwise take a wider photo. A must-have photo that is too tight can be widened with `edit_image` (keep the photo exactly, extend its surroundings), then fitted again: say so in the notes.
+3. Look at each preview once. If the circle is wrong, write the numbers yourself and check again with `--arc x,y,r`. Keep the photo only if `fit` says it **fills the frame** and is not enlarged much more than 1.5×, and none of these is true:
+   - a brand name or logo can be read anywhere in the frame;
+   - it is black-and-white or heavily tinted in a colour film;
+   - the round thing is seen at a slant, so its outline is an oval and the cyan arc cuts across it;
+   - it is flat, hazy or low in contrast next to the generated stills;
+   - something in it belongs to another era or another country than the shot's story.
+   
+   When none passes, keep the generated still. Otherwise take a wider photo. A must-have photo that is too tight can be widened with `edit_image` (keep the photo exactly, extend its surroundings), then fitted again: say so in the notes.
 4. In `shots.json` the shot's source becomes `{"type": "image", "src": "assets/found/….jpg", "arc": {"x": …, "y": …, "r": …}}`. Found video works the same way with `"type": "video"`.
 
 **Generated stills.**

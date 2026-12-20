@@ -49,7 +49,7 @@ A film is stronger when real things look real. Mix the two:
 - **Found pictures** for things that exist and can be photographed: landmarks, trains, bicycles, the moon, fireworks, period objects, archive scenes. Use the requester's own photos first, then sources whose licence allows reuse (public domain, CC0, CC BY, CC BY-SA, NASA and other government works, stock licences). Record each source, author and licence in the project's private notes, not in the film.
 - **Generated stills** for the intimate, the impossible and the specific: a baby's hand on a red egg, a family's own story, a product that does not exist yet.
 - A found picture is lined up by its own circle. `arc_guide.py fit photo.jpg` proposes where the round thing is, as `"arc": {"x": …, "y": …, "r": …}` in the shot's source. The renderer then scales and moves the photo so that circle lands exactly on the film's motif. `fit` also says whether the photo fills the frame once aligned: pick photos where it does. A close crop of a big round thing will not fill a wide frame.
-- Real and generated shots must share the look. The renderer levels brightness and colour between neighbours, but choose found photos with soft, even light and the same camera height as the generated ones.
+- Real and generated shots must share the look. The renderer levels brightness and colour between neighbours, but choose found photos with soft, even light and the same camera height as the generated ones. Leave out photos with a readable brand or logo, black-and-white ones in a colour film, round things seen at a slant (an oval does not sit on the arc), hazy ones, and anything from the wrong era or place.
 
 ## 4. Colour
 

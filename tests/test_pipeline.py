@@ -87,5 +87,17 @@ class DemoProjectTests(unittest.TestCase):
         self.assertGreater(lengths[-1],max(lengths[1:-2]))
         self.assertGreater(sum(lengths[:6]),sum(lengths[-10:-2]))
 
+
+class ArcGuideTests(unittest.TestCase):
+    def test_guide_matches_the_demo_geometry(self):
+        spec=importlib.util.spec_from_file_location('arc_guide',ROOT/'scripts/arc_guide.py')
+        g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g)
+        self.assertEqual(g.geometry(1920,1080),(960,1080*.86,1920*.235))
+        self.assertEqual(g.geometry(1080,1920),(540,1920*.80,1080*.36))
+        im=g.guide(1920,1080)
+        cx,by,r=g.geometry(1920,1080)
+        self.assertEqual(im.getpixel((int(cx),int(by-r/2))),(236,236,236))
+        self.assertEqual(im.getpixel((int(cx+r+20),int(by-20))),(128,128,128))
+
 if __name__=='__main__':
     unittest.main()

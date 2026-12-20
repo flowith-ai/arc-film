@@ -51,11 +51,12 @@ The motif can be an arc, circle, arch, bowl, wheel, roofline, loop, or another r
 
 ### On Flowith: the exact calls
 
-On a Flowith cloud run, generate with the canvas tools exactly as below; these calls were run and checked on 2026-12-19. **Send only the fields shown. Leave every other field out: never send `""`.** An empty string is refused and nothing starts.
+On a Flowith cloud run, generate with the canvas tools exactly as below; these calls were run and checked on 2026-12-19 (the guide on three test stills: placement exact where the object can show the curve, quoted text correct, no faces). **Send only the fields shown. Leave every other field out: never send `""`.** An empty string is refused and nothing starts.
 
 ```jsonc
-// One still per shot: about 50 credits and a minute, 2720×1530. For 9:16 use "aspectRatio": "9:16".
-generate_image {"title": "07 Red egg", "prompt": "…", "model": "gemini-nano-banana-3", "aspectRatio": "16:9", "resolution": "2k"}
+// Once: put the arc guide on the canvas (python3 scripts/arc_guide.py guide --out work, then upload arc-guide-16x9.png).
+// One still per shot, composed on the guide: about 50 credits and a minute, 2720×1530.
+edit_image {"title": "07 Red egg", "prompt": "<the shot> … Composition: the object's curved top edge sits exactly where the white half-disc is in image 1, same position and same size, centred low in the frame. Image 1 is only a layout guide: none of its grey or white may appear.", "sources": ["arc-guide-16x9.png"], "model": "gemini-nano-banana-3", "aspectRatio": "16:9", "resolution": "2k"}
 
 // 4–5 motion shots from a still: about 320 credits for 4 s at 1080p, ready in 1–8 minutes.
 generate_video {"title": "07 Red egg, hand closes", "prompt": "one action, …", "model": "magi-2", "startFrame": "<the still's card ref>", "durationSeconds": 4, "resolution": "1080p", "generateAudio": false}
@@ -70,9 +71,12 @@ get_task {"taskId": "…", "waitSeconds": 50}
 1. Generate **one** still first and look at it.
 2. Then start all the other stills and the score together, without waiting between calls.
 3. Wait on each `taskId` and download each result's `url` into `work/assets/` with `curl`. Render from those files.
-4. Use the still's `card` ref from step 1 as `startFrame` for the motion shots.
-5. If a call is refused, its message names the field. Fix only that field and send the call again.
-6. For real landmarks and products, use `edit_image` with the reference photo cards as `sources`. `generate_image` cannot see pictures.
+4. Run `python3 scripts/arc_guide.py sheet work/assets/stills/*`. It draws the target arc in cyan on every still. Regenerate a still **once** only if its curve misses the arc, its printed text is wrong, a face shows, or it belongs to the wrong era. Do not polish anything else.
+5. Use the still's `card` ref from step 1 as `startFrame` for the motion shots.
+6. If a call is refused, its message names the field. Fix only that field and send the call again.
+7. Pick a camera angle from which the object really shows the curve. A round table seen at table height is a flat line, so shoot it from above, or use the rim of the plate on it. Frame close enough that the curve fills the guide while the scene keeps true proportions: an egg in a baby's hand is a macro shot, not a giant egg.
+8. Short printed words come out right when quoted exactly (`the cover reads exactly "结婚证"`). Keep paragraphs of text off the frame.
+9. For real landmarks and products, add the reference photo cards to `sources` after the guide.
 
 ## 5. Render in one command
 

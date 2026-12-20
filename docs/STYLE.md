@@ -24,7 +24,7 @@ A film is 20–30 seconds at 30 fps with **30–45 shots**. Shot length follows 
 - **Match the silhouette shot to shot**, so a hard cut reads as one object turning into the next.
 - Pick landmarks, products and scenes because they already have the shape.
 
-`scripts/make_demo.py` draws this geometry exactly. Use its frames as a placement guide.
+`scripts/arc_guide.py guide` draws this geometry as a layout guide to give the image model as its first reference; `scripts/make_demo.py` draws the same geometry.
 
 ## 3. Colour
 
@@ -63,7 +63,7 @@ Check all of these before handing over:
 
 - [ ] 30+ different true details, each named correctly, with no invented text on signs or labels.
 - [ ] Every still is a native frame at the final ratio. No enlarged grid cells, and no warnings from `render.py` about small sources.
-- [ ] The motif is in the same spot and at the same size on the contact sheet.
+- [ ] The motif is in the same spot and at the same size: `python3 scripts/arc_guide.py sheet` shows every curve on the cyan arc.
 - [ ] Cool and warm fields alternate, and grain and light are consistent.
 - [ ] Titles are readable on the three brightest shots, at phone size.
 - [ ] Every still moves, and the 4–5 action shots show one clear action each.

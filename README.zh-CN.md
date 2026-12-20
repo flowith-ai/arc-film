@@ -9,11 +9,12 @@
 - **在 Flowith 一键做同款**：https://flowith.io/community/arc-film-one-word-one-promo-film
 - 用 [Flowith](https://flowith.io) 上的 Codex（GPT-6.3 Astra）、Nano Banana 3、Magi-2 和 Seed Audio 1.5 做成。
 
-项目里有四样东西：
+项目里有五样东西：
 
 - **Agent 技能** [`SKILL.md`](SKILL.md)：教 Agent 采风、找母形、写镜头表、出图出动作，最后检查再交付。
 - **风格规范** [`docs/STYLE.md`](docs/STYLE.md)：规定节奏曲线、圆弧的位置和大小、色场、字幕、运动、配乐，以及交付前要过的几道检查。
 - **一条命令出片** `scripts/render.py`：读出配乐的节拍，把 30–45 个切点卡在节拍上；每张静图都会动，字幕始终看得清；导出 16:9 或 9:16 的 H.264。
+- **圆弧位置可检查** `scripts/arc_guide.py`：画一张构图参考图给出图模型照着摆，每镜的圆弧都落在同一位置；再出一张把目标弧线叠在每张图上的联系表。
 - **纯代码演示** `scripts/make_demo.py`：图和配乐都由代码画出来、合成出来，不用下载，不用任何外部素材，直接就能试。
 
 ## 快速开始

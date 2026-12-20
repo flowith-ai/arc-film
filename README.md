@@ -14,6 +14,7 @@ What is inside:
 - **An agent skill**, [`SKILL.md`](SKILL.md): research, the motif, the shot list, image and motion generation, and delivery checks.
 - **A style spec**, [`docs/STYLE.md`](docs/STYLE.md): the timing curve, motif placement, colour, type, motion, sound and quality gates.
 - **A one-command renderer**, `scripts/render.py`. It reads the beat of the score, places 30–45 cuts on it, moves every still, keeps titles readable and exports H.264 in 16:9 or 9:16.
+- **Arc placement you can check**, `scripts/arc_guide.py`. It draws a layout guide the image model composes on, so the motif lands in the same spot in every shot, and a contact sheet with the target arc drawn on every still.
 - **A code-only demo**, `scripts/make_demo.py`. It draws 32 arc frames and composes an original score in code, so you can try everything without any outside media.
 
 ## Quick start

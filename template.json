@@ -1,7 +1,7 @@
 {
   "name": "Arc Film",
   "slug": "arc-film",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "category": "video",
   "description": "Create a 20–30 second beat-locked bilingual film about any subject from a researched shot list, licensed real photos and generated stills/action clips on one arc, and original or licensed music.",
   "license": "MIT (code and documentation). Example films: generated with Flowith models, not MIT. See README and THIRD-PARTY-LICENSES.md.",

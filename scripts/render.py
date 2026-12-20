@@ -191,9 +191,13 @@ def _dp_segment(targets, weights, start, end, gf, on, strength, beat_f, step_f, 
     return [int(g[k]) for k in reversed(idx)]
 
 # The rhythm, in seconds where it is a hold and in beats where it is a pulse (docs/STYLE.md section 1).
-# `dissolve`: the ending is the one place without hard cuts: the climax melts into the bridge and the bridge into the
-# final card over this long, each new picture fully in on its beat (the name on the hit).
-RHYTHM = {'opener': 1.75, 'climax': 2.0, 'bridge': 1.4, 'final': 2.6, 'dissolve': .5}
+# `dip`: the one soft transition. The climax sinks to black over its last `dip` seconds and the bridge rises out of
+# black (a little faster), so the peak burns out instead of being cut off. Two pictures are never on screen at once:
+# a cross-dissolve of two arcs of different sizes reads as a double exposure. The name lands on the hit, a hard cut.
+RHYTHM = {'opener': 1.75, 'climax': 2.4, 'bridge': 1.4, 'final': 2.6, 'dip': .5}
+# A generated clip may be enlarged this much about the motif to fill the frame once it sits on its still; a clip
+# that needs more was reframed by the video model, and the shot uses its still instead (never the two pasted together).
+CLIP_ZOOM_LIMIT = 1.08
 
 def _rhythm_targets(count: int, frames: float, beat_f: float, fps: int) -> list[float]:
     """Opener, then build shots of 2 beats, body shots of 1 beat and rush shots of half a beat, in that order,
@@ -629,83 +633,107 @@ def render_plan(manifest_path: Path,args: argparse.Namespace) -> dict[str,Any]:
         print(f"Warning: {len(undersized)} still source(s) are small for {aspect}: {short}. Generate native-ratio stills or use --superres.",file=sys.stderr)
     if soft:
         print(f"Warning: {len(soft)} found picture(s) are enlarged a lot to meet the motif and may look soft: {', '.join(soft[:8])}.",file=sys.stderr)
-    dissolve=float({**RHYTHM,**(data.get('rhythm') or {})}['dissolve'])
-    fades={}
-    if dissolve>0 and len(plan)>=4:
-        for k in (len(plan)-2,len(plan)-1):
-            d=min(round(dissolve*fps),int(plan[k-1]['duration']*.45))
-            if d>=3:fades[k]=d
+    R=({**RHYTHM,**(data.get('rhythm') or {})})
+    dip=float(R.get('dip',R.get('dissolve',0)) or 0)
+    fades={}   # shot index -> (frames out at its end, frames in at its start)
+    if dip>0 and len(plan)>=7 and float(R['climax'])>0:
+        c,b=len(plan)-3,len(plan)-2
+        out=min(round(dip*fps),int(plan[c]['duration']*.4));inn=min(round(.6*dip*fps),int(plan[b]['duration']*.3))
+        if out>=3 and inn>=2:fades={c:(out,0),b:(0,inn)}
     on=beat_grid(total,fps,env,delt,period,phase)[0]
     off=[c for c in boundaries[1:-1] if c!=hit and not np.any(np.abs(on-c)<=0)]
     return {'shots':plan,'audio':str(audio_src),'width':width,'height':height,'fps':fps,'frames':total,
             'motif':motif,'camera':{'push':push,'overscan':overscan},'grade':{'level':level,'unify':unify},'fades':fades,
             'analysis':{'estimatedBpm':round(bpm,2),'beatPeriodSeconds':round(period,4),'phaseSeconds':round(phase,4),
                         'hitFrame':hit,'cutFrames':boundaries,'cutsOffGrid':len(off),
-                        'dissolveFrames':{plan[k]['id']:d for k,d in fades.items()},
+                        'dipFrames':{plan[k]['id']:{'out':o,'in':i} for k,(o,i) in fades.items()},
                         'motif':{'cx':round(motif[0],1),'baseline':round(motif[1],1),'radius':round(motif[2],1)}}}
 
 # ---------------------------------------------------------------- render
 
+def zoom_about(z: float, anchor: tuple[float,float]) -> np.ndarray:
+    ax, ay = anchor
+    return np.array([[z, 0, ax * (1 - z)], [0, z, ay * (1 - z)], [0, 0, 1]])
+
+def cover_zoom(M: np.ndarray, sw: int, sh: int, width: int, height: int, anchor: tuple[float,float], limit: float = 4.0) -> float:
+    """Smallest enlargement about `anchor` (frame pixels) after which the picture placed by M fills the frame;
+    inf when even `limit` is not enough."""
+    if covers(M, sw, sh, width, height):
+        return 1.0
+    if not covers(zoom_about(limit, anchor) @ M, sw, sh, width, height):
+        return math.inf
+    lo, hi = 1.0, limit
+    for _ in range(32):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if covers(zoom_about(mid, anchor) @ M, sw, sh, width, height) else (mid, hi)
+    return hi
+
+def _still_prep(path: str, arc: dict | None, plan: dict[str,Any]) -> tuple[list[np.ndarray], np.ndarray]:
+    import cv2
+    W,H=plan['width'],plan['height']
+    with Image.open(path) as im:src=np.asarray(im.convert('RGB'))
+    P=placement(src.shape[1],src.shape[0],W,H,plan['motif'],arc)
+    # Pre-shrink big stills once (area filter) so the per-frame warp never minifies: no shimmer on fine texture.
+    s=P[0,0]*(1+plan['camera']['overscan'])
+    if s<.98:
+        src=cv2.resize(src,(round(src.shape[1]*s),round(src.shape[0]*s)),interpolation=cv2.INTER_AREA)
+        P=P@np.diag([1/s,1/s,1])
+    return [src],P
+
 def prepare_shot(shot: dict[str,Any], plan: dict[str,Any]) -> dict[str,Any]:
-    """Source pixels, the matrix that puts them on the motif, and stabilisation for clips."""
+    """Source pixels, the matrix that puts them on the motif, and stabilisation for clips. One source per frame,
+    always: a clip is never laid over its still (the seam shows: half the picture moves, half is frozen)."""
     import cv2
     W,H=plan['width'],plan['height'];motif=plan['motif']
-    n=shot['duration']
+    n=shot['duration'];anchor=(motif[0],motif[1]);used='still'
+    C0=camera(shot['from'],plan['frames'],motif,plan['camera']['push'],plan['camera']['overscan'])
+    report=plan.setdefault('sourceReport',{});say=shot['id'] not in report   # prepared twice (grade sample, render): warn once
     if shot['sourceType']=='image':
-        with Image.open(shot['asset']) as im:src=np.asarray(im.convert('RGB'))
-        frames=[src];P=placement(src.shape[1],src.shape[0],W,H,motif,shot['arc'])
-        # Pre-shrink big stills once (area filter) so the per-frame warp never minifies: no shimmer on fine texture.
-        s=P[0,0]*(1+plan['camera']['overscan'])
-        if s<.98:
-            src=cv2.resize(src,(round(src.shape[1]*s),round(src.shape[0]*s)),interpolation=cv2.INTER_AREA)
-            P=P@np.diag([1/s,1/s,1]);frames=[src]
-        stab=[np.eye(3)]
+        frames,P=_still_prep(shot['asset'],shot['arc'],plan);stab=[np.eye(3)];z=1.0
     else:
         frames=read_video(shot['asset'],shot['videoFrom'],n)
-        fh,fw=frames[0].shape[:2]
+        fh,fw=frames[0].shape[:2];why=None
         if shot['arc']:
             P=placement(fw,fh,W,H,motif,shot['arc'])
         elif shot['still']:
             with Image.open(shot['still']) as im:st=np.asarray(im.convert('RGB'))
             A=align_to_still(frames[0],st)
-            P=placement(st.shape[1],st.shape[0],W,H,motif,None)@A if A is not None else placement(fw,fh,W,H,motif,None)
-            if A is None:print(f"Note: shot {shot['id']}: clip could not be matched to its still; framed as delivered.",file=sys.stderr)
+            P=placement(st.shape[1],st.shape[0],W,H,motif,None)@A if A is not None else None
+            if A is None:why='its first frame does not match the still'
         else:
             P=placement(fw,fh,W,H,motif,None)
-        stab=[np.eye(3)]*n
-        if shot['stabilize']:
-            inv=np.linalg.inv(P);cx,by,R=motif
-            c=inv@np.array([cx,by,1.0]);keep=(c[0],c[1],R/P[0,0])
-            stab=stabilizer(frames,keep)
+        stab=[np.eye(3)]*n;z=math.inf
+        if P is not None:
+            if shot['stabilize']:
+                inv=np.linalg.inv(P);cx,by,R=motif
+                c=inv@np.array([cx,by,1.0]);keep=(c[0],c[1],R/P[0,0])
+                stab=stabilizer(frames,keep)
+            z=max(cover_zoom(C0@P@S,fw,fh,W,H,anchor) for S in stab)
+            if z>CLIP_ZOOM_LIMIT and not shot['still'] and not shot['arc'] and shot['stabilize']:
+                # No still to fall back on: keep the clip's own (small) drift rather than shrink it.
+                stab=[np.eye(3)]*n;z=cover_zoom(C0@P,fw,fh,W,H,anchor)
+            if z>CLIP_ZOOM_LIMIT and why is None:
+                why=(f'it would need ×{z:.2f} to fill the frame on the motif (limit ×{CLIP_ZOOM_LIMIT})' if math.isfinite(z)
+                     else 'it is much tighter than, or shifted from, its still')
+        if z<=CLIP_ZOOM_LIMIT:
+            used='clip'
+            if z>1:P=zoom_about(z,anchor)@P
+        elif shot['still'] and not shot['arc']:
+            if say:print(f"Warning: shot {shot['id']}: the clip was reframed by the video model ({why}); the shot uses its still. "
+                  "Regenerate the clip with the locked-camera prompt (SKILL.md) for motion here.",file=sys.stderr)
+            frames,P=_still_prep(shot['still'],None,plan);stab=[np.eye(3)];z=1.0
+        elif P is None:
+            raise RuntimeError(f"shot {shot['id']}: clip could not be placed")
     fh,fw=frames[0].shape[:2]
+    report[shot['id']]={'source':shot['sourceType'] if used=='clip' or shot['sourceType']=='image' else 'still (clip dropped)',
+                        'zoom':round(float(z),3) if math.isfinite(z) else None}
     fill=None
-    C0=camera(shot['from'],plan['frames'],motif,plan['camera']['push'],plan['camera']['overscan'])
-    worst=max((S for S in stab[::max(1,len(stab)//8)]),key=lambda S:abs(S[0,2])+abs(S[1,2]),default=np.eye(3))
-    if not (covers(C0@P,fw,fh,W,H) and covers(C0@P@worst,fw,fh,W,H)):
-        if shot['sourceType']=='video' and shot['still'] and not shot['arc']:
-            # The clip was made from the still: where the clip falls short, the still itself shows (seamless).
-            with Image.open(shot['still']) as im:st=np.asarray(im.convert('RGB'))
-            Pu=placement(st.shape[1],st.shape[0],W,H,motif,None);s=Pu[0,0]*(1+plan['camera']['overscan'])
-            if s<.98:st=cv2.resize(st,(round(st.shape[1]*s),round(st.shape[0]*s)),interpolation=cv2.INTER_AREA);Pu=Pu@np.diag([1/s,1/s,1])
-            # Video models drift in exposure: match the clip's tone to the still under it, so no edge shows.
-            U=cv2.warpAffine(st,(C0@Pu)[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REFLECT_101)
-            V=cv2.warpAffine(frames[0],(C0@P)[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_CONSTANT)
-            inside=cv2.erode(cv2.warpAffine(np.full((fh,fw),255,np.uint8),(C0@P)[:2],(W,H)),np.ones((31,31),np.uint8))>0
-            if inside.sum()>1000:
-                lut=np.empty((256,3),np.uint8)
-                for c in range(3):
-                    u,v=U[...,c][inside].astype(np.float32),V[...,c][inside].astype(np.float32)
-                    gain=float(np.clip(u.std()/max(v.std(),1e-3),.8,1.25));off=float(u.mean()-gain*v.mean())
-                    lut[:,c]=np.clip(np.arange(256)*gain+off+.5,0,255).astype(np.uint8)
-                frames=[apply_lut(f,lut) for f in frames]
-            fill=('still',st,Pu)
-        else:
-            # A found picture smaller than the frame after alignment: a soft, darkened copy of itself fills the edges.
-            Pc=placement(fw,fh,W,H,motif,None)
-            bg=cv2.warpAffine(frames[0],Pc[:2],(W,H),flags=cv2.INTER_AREA)
-            fill=('flat',(cv2.GaussianBlur(bg,(0,0),W/40)*.55).astype(np.uint8),None)
-    if fill is not None and fill[0]=='flat':
-        print(f"Warning: shot {shot['id']}: the found picture does not fill the frame once its circle is on the motif; "
+    if not all(covers(C0@P@S,fw,fh,W,H) for S in stab[::max(1,len(stab)//8)]):
+        # A found picture smaller than the frame once its circle is on the motif: a soft, darkened copy fills the edges.
+        Pc=placement(fw,fh,W,H,motif,None)
+        bg=cv2.warpAffine(frames[0],Pc[:2],(W,H),flags=cv2.INTER_AREA)
+        fill=('flat',(cv2.GaussianBlur(bg,(0,0),W/40)*.55).astype(np.uint8),None)
+        if say:print(f"Warning: shot {shot['id']}: the found picture does not fill the frame once its circle is on the motif; "
               "the edges are a soft copy. Use a wider photo or extend it (canvas expand), then fit again.",file=sys.stderr)
     return {'frames':frames,'P':P,'stab':stab,'fill':fill}
 
@@ -717,16 +745,10 @@ def frame_at(prep: dict[str,Any], local: int, global_frame: int, plan: dict[str,
     M=camera(global_frame,plan['frames'],plan['motif'],plan['camera']['push'],plan['camera']['overscan'])@prep['P']@S
     if prep['fill'] is None:
         return cv2.warpAffine(src,M[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REFLECT_101)
-    kind,under,Pu=prep['fill']
-    if kind=='still':
-        C=camera(global_frame,plan['frames'],plan['motif'],plan['camera']['push'],plan['camera']['overscan'])
-        under=cv2.warpAffine(under,(C@Pu)[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REFLECT_101)
+    under=prep['fill'][1]
     out=cv2.warpAffine(src,M[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_CONSTANT)
     mask=cv2.warpAffine(np.full(src.shape[:2],255,np.uint8),M[:2],(W,H),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
-    if kind=='still':  # a wide, soft hand-over from clip to still
-        e=round(W/24);m=cv2.GaussianBlur(cv2.erode(mask,np.ones((2*e+1,2*e+1),np.uint8)),(0,0),W/48)
-    else:
-        m=cv2.GaussianBlur(cv2.erode(mask,np.ones((9,9),np.uint8)),(0,0),6.0)
+    m=cv2.GaussianBlur(cv2.erode(mask,np.ones((9,9),np.uint8)),(0,0),6.0)
     m=m.astype(np.float32)[...,None]/255
     m=np.clip((m-.02)/.98,0,1)
     return (out*m+under*(1-m)+.5).astype(np.uint8)
@@ -780,7 +802,7 @@ def render_mp4(plan: dict[str,Any], output: Path | dict[str,Path], crf: int=18, 
     try:
         cache={}
         def assets(k):
-            # A shot's pixels, its title overlays and its darkening; made once, also for a dissolve's pre-roll.
+            # A shot's pixels, its title overlays and its darkening; made once.
             if k in cache:return cache[k]
             shot=plan['shots'][k];prep=prepare_shot(shot,plan)
             scrim=scrim_opacity(image_brightness(Image.fromarray(apply_lut(samples[k],luts[k])),shot['titleArea']))
@@ -797,22 +819,21 @@ def render_mp4(plan: dict[str,Any], output: Path | dict[str,Path], crf: int=18, 
         fades=plan.get('fades',{})
         for k,shot in enumerate(plan['shots']):
             prep,overlays,mult=assets(k)
-            D=fades.get(k+1,0)
-            for local in range(shot['duration']):
+            Do,Di=fades.get(k,(0,0));n=shot['duration']
+            for local in range(n):
                 g=shot['from']+local
                 base=apply_lut(frame_at(prep,local,g,plan),luts[k]).astype(np.float32)*mult
-                if D and local>=shot['duration']-D:
-                    # Dissolve: the next shot comes in under this one and is fully there on the cut (its beat).
-                    nprep,_,nmult=assets(k+1)
-                    a=(local-(shot['duration']-D)+1)/(D+1);a=a*a*(3-2*a)
-                    nxt=apply_lut(frame_at(nprep,0,g,plan),luts[k+1]).astype(np.float32)*nmult
-                    base=base*(1-a)+nxt*a
+                # The dip: picture and title sink to black together at the climax's end and rise in the bridge.
+                level=1.0
+                if Do and local>=n-Do:a=(local-(n-Do)+1)/Do;level=1-a*a*(3-2*a)
+                if Di and local<Di:a=(local+1)/(Di+1);level=a*a*(3-2*a)
                 for lang,(enc,_) in encoders.items():
                     o=overlays[lang]
                     if o is None:pic=base
                     else:
                         pic=base.copy();sy,sx,rgb,al=o
                         pic[sy,sx]=pic[sy,sx]*(1-al)+rgb*al
+                    if level<1:pic=pic*level
                     out=np.clip(pic+.5,0,255).astype(np.uint8)
                     enc.stdin.write(out.tobytes())
                     if poster and poster_frame is None and shot['outro'] and local>=shot['duration']//2:poster_frame=out
@@ -830,7 +851,7 @@ def render_mp4(plan: dict[str,Any], output: Path | dict[str,Path], crf: int=18, 
         raise
     if poster and poster_frame is not None:
         Image.fromarray(poster_frame).save(poster,quality=95)
-    return {'lumaStepAtCuts':{'before':{'mean':round(float(np.mean(steps_before)),1) if steps_before else 0,'max':round(float(np.max(steps_before)),1) if steps_before else 0},
+    return {'sources':plan.get('sourceReport',{}),'lumaStepAtCuts':{'before':{'mean':round(float(np.mean(steps_before)),1) if steps_before else 0,'max':round(float(np.max(steps_before)),1) if steps_before else 0},
                               'after':{'mean':round(float(np.mean(steps_after)),1) if steps_after else 0,'max':round(float(np.max(steps_after)),1) if steps_after else 0}}}
 
 def main() -> int:
@@ -868,6 +889,8 @@ def main() -> int:
         stats=render_mp4(plan,outputs,args.crf,Path(args.poster).expanduser().resolve() if args.poster else None)
         a.update(stats)
         timing.write_text(json.dumps(a,indent=2),encoding='utf-8')
+        dropped=[k for k,v in stats['sources'].items() if v['source'].startswith('still (')]
+        if dropped:print(f"Clips dropped for their stills (reframed by the video model): {', '.join(dropped)}.")
         print(f"Brightness step at cuts: mean {stats['lumaStepAtCuts']['before']['mean']} → {stats['lumaStepAtCuts']['after']['mean']}, "
               f"max {stats['lumaStepAtCuts']['before']['max']} → {stats['lumaStepAtCuts']['after']['max']} (0–255).")
         return 0

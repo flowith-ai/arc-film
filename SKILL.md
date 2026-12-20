@@ -41,7 +41,7 @@ Then choose **one motif size for the film** from the subject, as in STYLE § 2: 
 ## 3. Write the cut before generating
 
 - Build a 30–45-shot list for 20–30 seconds. Give every shot one different true detail, localized title, source/fact note, concrete single-image prompt, and camera/motion cue. Include enough visual variety that 30 facts do not become 30 near-identical pack shots.
-- Follow the seven-part rhythm in STYLE § 1: opener, build, body, rush, **climax**, bridge, final. Open with the most surprising recognizable detail in the first half-second. Let the middle accelerate through match cuts into the climax, the biggest image of the film, placed **third from last** and made as a motion clip (fireworks, a skyline lighting up, a product reveal, a crowd). Then the short “THIS IS / 这就是” bridge and the longer final name reveal; the renderer dissolves the climax into the bridge and the bridge into the name, so the ending flows.
+- Follow the seven-part rhythm in STYLE § 1: opener, build, body, rush, **climax**, bridge, final. Open with the most surprising recognizable detail in the first half-second. Let the middle accelerate through match cuts into the climax, the biggest image of the film, placed **third from last** and made as a motion clip (fireworks, a skyline lighting up, a product reveal, a crowd). Then the short “THIS IS / 这就是” bridge and the longer final name reveal; the renderer lets the climax sink to black and the bridge rise out of it, then cuts to the name on the hit.
 - Create an original 20–30 second score, or use music the requester has permission to use. Never reuse music or edit timing from another film. Analyze the actual score and align cuts to its transients and pulse.
 
 ## 4. Find and generate the pictures
@@ -80,7 +80,7 @@ On a Flowith cloud run, generate with the canvas tools exactly as below; these c
 edit_image {"title": "07 Red egg", "prompt": "<the shot> … Composition: the object's curved top edge sits exactly where the white half-disc is in image 1, same position and same size, centred low in the frame. Image 1 is only a layout guide: none of its grey or white may appear.", "sources": ["arc-guide-16x9.png"], "model": "gemini-nano-banana-3", "aspectRatio": "16:9", "resolution": "2k"}
 
 // 4–5 motion shots from a still: about 320 credits for 4 s at 1080p, ready in 1–8 minutes.
-generate_video {"title": "07 Red egg, hand closes", "prompt": "one action, …", "model": "magi-2", "startFrame": "<the still's card ref>", "durationSeconds": 4, "resolution": "1080p", "generateAudio": false}
+generate_video {"title": "07 Red egg, hand closes", "prompt": "one action, … Static locked-off camera: keep exactly the framing of the start frame, no zoom, no pan, no reframing.", "model": "magi-2", "startFrame": "<the still's card ref>", "durationSeconds": 4, "resolution": "1080p", "generateAudio": false}
 
 // The score: about 90–120 credits. Ask for 2 s more than the film; it can come back a little short.
 // Describe the shape in seconds of the film: for 30 s, fullest at 24–26 s, drums stop at 26 s, one wide hit at 27.5 s.
@@ -100,7 +100,7 @@ get_task {"taskId": "…", "waitSeconds": 50}
 8. Short printed words come out right when quoted exactly (`the cover reads exactly "结婚证"`). Keep paragraphs of text off the frame.
 9. For real landmarks and products, add the reference photo cards to `sources` after the guide.
 10. To show a found picture on the canvas, bring it in from its link: `write {"path": "found/15 train wheel.jpg", "url": "https://…"}`.
-11. In the motion prompt, keep the camera still (`static camera, no zoom, no pan`): the film has one camera of its own, and the renderer steadies whatever drift is left.
+11. In the motion prompt, lock the camera (`static locked-off camera, keep exactly the framing of the start frame, no zoom, no pan`): the film has one camera of its own. The renderer lines each clip up on its still, steadies small drift and may enlarge it by up to 8 %. A clip the model zoomed or reframed beyond that is dropped and the shot shows its still; the render prints `Clips dropped for their stills: …`. If the climax or the opener is in that list, regenerate that clip **once** with the same prompt and render again; any other dropped clip simply stays a still.
 
 ## 5. Render in one command
 
@@ -115,11 +115,11 @@ python3 scripts/render.py --shots work/shots.json --aspect 16:9 --language both,
 `--language both,en` writes `film-both.mp4` and `film-en.mp4` in one pass. What the renderer does, in order:
 
 1. Fits the score's tempo, finds its hit, lays out the seven parts and puts every cut on the beat grid (STYLE § 1).
-2. Lays every picture on the motif: generated stills as composed, found pictures by their `arc`, clips onto their `still`.
+2. Lays every picture on the motif: generated stills as composed, found pictures by their `arc`, clips onto their `still`. One picture per frame: a reframed clip gives way to its still, it is never pasted into it.
 3. Steadies clips, runs one slow camera over the whole film, and levels brightness and colour between neighbours.
 4. Adds the titles and the vignette, and encodes H.264 with the score.
 
-It prints the beat, the number of cuts off the grid (should be 0), the hit frame and the brightness step at cuts, and writes them to `timing.json`. Use `--dry-run` to see the timing and warnings before rendering.
+It prints the beat, the number of cuts off the grid (should be 0), the hit frame, the clips it dropped for their stills and the brightness step at cuts, and writes them to `timing.json` (`sources` says per shot whether the clip or the still was used). Use `--dry-run` to see the timing and warnings before rendering.
 
 The fields it reads, besides `title`, `source` and `outro`:
 
@@ -127,11 +127,11 @@ The fields it reads, besides `title`, `source` and `outro`:
 | --- | --- | --- |
 | `motif` | top | `{"size": "full" / "large" / "medium" / "small"}` or `{"radius": …, "baseline": …}` |
 | `arc` | a shot's `source` | where a found picture's own circle is: `{"x", "y", "r"}` as fractions of its width/height/width |
-| `still` | a video shot | the still the clip was made from; the clip is lined up on it |
+| `still` | a video shot | the still the clip was made from; the clip is lined up on it, and the still is shown instead when the clip was reframed |
 | `from` | a video shot's `source` | start time in the clip, seconds |
 | `stabilize` | a video shot's `source` | `false` to leave a clip's camera alone |
 | `beats` | a shot | fix this shot's length in beats (0.5, 1, 2, 3 …) |
-| `rhythm` | top | holds in seconds: `{"climax": 2.0, "bridge": 1.4, "final": 2.6, "opener": 1.75, "dissolve": 0.5}`; `"climax": 0` turns the climax off, `"dissolve": 0` makes the ending hard cuts |
+| `rhythm` | top | holds in seconds: `{"climax": 2.4, "bridge": 1.4, "final": 2.6, "opener": 1.75, "dip": 0.5}`; `"climax": 0` turns the climax off, `"dip": 0` makes the ending hard cuts |
 | `hit` | top | seconds where the final card starts, or `false` |
 | `cutFrames` | top | your own cut list; snapped to the grid |
 | `camera` | top | `{"push": 0.04, "overscan": 0.02}` |

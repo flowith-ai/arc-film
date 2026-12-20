@@ -37,7 +37,7 @@ class ArcPipelineTests(unittest.TestCase):
         lengths=[b-a for a,b in zip(bounds,bounds[1:])]
         self.assertGreaterEqual(lengths[0],45)            # the opener holds its title
         self.assertTrue(30<=lengths[-2]<=60)               # the bridge sits in the breath
-        self.assertTrue(50<=lengths[-3]<=70)               # the climax holds about two seconds
+        self.assertTrue(60<=lengths[-3]<=85)               # the climax holds about 2.4 seconds
         self.assertGreater(lengths[-3],max(lengths[1:-3]))  # and is the longest shot after the opener
         rush=lengths[-9:-3]
         self.assertTrue(all(6<=x<=9 for x in rush),rush)    # half-beat flashes run into it
@@ -48,7 +48,7 @@ class ArcPipelineTests(unittest.TestCase):
         env=np.zeros(3200,dtype=np.float32)
         for t in np.arange(phase,32,period):env[int(t/dt)]=1
         L=[b-a for a,b in zip(*(lambda c:(c,c[1:]))(arc.plan_cuts(36,total,fps,env,dt,period,phase)))]
-        self.assertTrue(70<=L[-1]<=90 and 30<=L[-2]<=60 and 50<=L[-3]<=70,L[-3:])
+        self.assertTrue(70<=L[-1]<=90 and 30<=L[-2]<=60 and 60<=L[-3]<=85,L[-3:])
 
     def test_the_rhythm_counts_fill_the_time(self):
         t=arc._rhythm_targets(34,729,15,30)
@@ -97,6 +97,41 @@ class ArcPipelineTests(unittest.TestCase):
             x,y,_=C@np.array([960,928.8,1])
             self.assertAlmostEqual(x,960,places=6);self.assertAlmostEqual(y,928.8,places=6)
         self.assertLess(arc.camera(899,900,motif,.04,.02)[0,0]-arc.camera(0,900,motif,.04,.02)[0,0],.041)
+
+    def test_cover_zoom_is_the_least_enlargement_that_fills_the_frame(self):
+        anchor=(960.0,928.8)
+        self.assertEqual(arc.cover_zoom(np.diag([1.0,1.0,1.0]),1920,1080,1920,1080,anchor),1.0)
+        shrunk=arc.zoom_about(1/1.5,anchor)
+        z=arc.cover_zoom(shrunk,1920,1080,1920,1080,anchor)
+        self.assertAlmostEqual(z,1.5,delta=.002)
+        self.assertEqual(arc.cover_zoom(arc.zoom_about(.1,anchor),1920,1080,1920,1080,anchor),float('inf'))
+
+    def test_a_reframed_clip_is_dropped_for_its_still_never_pasted_over_it(self):
+        import cv2
+        rng=np.random.default_rng(3)
+        still=np.full((1080,1920,3),40,np.uint8)
+        for _ in range(260):
+            c=tuple(int(x) for x in rng.integers(0,255,3));x,y=int(rng.integers(0,1920)),int(rng.integers(0,1080))
+            if rng.random()<.5:cv2.rectangle(still,(x,y),(x+int(rng.integers(20,160)),y+int(rng.integers(20,160))),c,-1)
+            else:cv2.circle(still,(x,y),int(rng.integers(10,90)),c,-1)
+        with tempfile.TemporaryDirectory() as d:
+            sp=str(Path(d)/'still.png');cv2.imwrite(sp,cv2.cvtColor(still,cv2.COLOR_RGB2BGR))
+            def clip(name,zoom):
+                w,h=1280,720;M=np.array([[zoom*w/1920,0,0],[0,zoom*h/1080,0]],dtype=np.float64)
+                M[0,2]=w/2-zoom*w/1920*960;M[1,2]=h/2-zoom*h/1080*540
+                path=str(Path(d)/name);vw=cv2.VideoWriter(path,cv2.VideoWriter_fourcc(*'mp4v'),30,(w,h))
+                for i in range(12):vw.write(cv2.cvtColor(cv2.warpAffine(still,M,(w,h),flags=cv2.INTER_AREA),cv2.COLOR_RGB2BGR))
+                vw.release();return path
+            plan={'width':1920,'height':1080,'motif':(960.0,928.8,451.2),'camera':{'push':.04,'overscan':.02},'frames':300}
+            base={'from':0,'duration':10,'sourceType':'video','videoFrom':0.0,'still':sp,'arc':None,'stabilize':True}
+            same=arc.prepare_shot({**base,'id':'same','asset':clip('same.mp4',1.0)},plan)
+            tight=arc.prepare_shot({**base,'id':'tight','asset':clip('tight.mp4',1.5)},plan)
+        self.assertEqual(plan['sourceReport']['same']['source'],'video')
+        self.assertLessEqual(plan['sourceReport']['same']['zoom'],arc.CLIP_ZOOM_LIMIT)
+        self.assertEqual(len(same['frames']),10)
+        self.assertEqual(plan['sourceReport']['tight']['source'],'still (clip dropped)')
+        self.assertEqual(len(tight['frames']),1)
+        self.assertIsNone(tight['fill']);self.assertIsNone(same['fill'])
 
     def test_bright_title_zones_receive_more_darkening(self):
         black=arc.scrim_opacity(.05)
@@ -161,8 +196,10 @@ class DemoProjectTests(unittest.TestCase):
         self.assertGreater(lengths[-1],max(lengths[1:-2]))
         self.assertGreater(sum(lengths[:6]),sum(lengths[-10:-2]))
         n=len(self.manifest['shots'])
-        self.assertEqual(sorted(plan['fades']),[n-2,n-1])          # the ending dissolves, nothing else does
-        self.assertTrue(all(3<=d<=lengths[k-1]*.45 for k,d in plan['fades'].items()))
+        # The climax sinks to black and the bridge rises out of it; every other change is a hard cut.
+        self.assertEqual(sorted(plan['fades']),[n-3,n-2])
+        out,_=plan['fades'][n-3];_,inn=plan['fades'][n-2]
+        self.assertTrue(3<=out<=lengths[-3]*.4 and 2<=inn<=lengths[-2]*.3 and inn<out)
 
 
 class ArcGuideTests(unittest.TestCase):

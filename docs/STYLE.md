@@ -10,9 +10,9 @@ A film is 20–30 seconds at 30 fps with **30–45 shots**. It has seven parts, 
 | --- | --- | --- | --- | --- |
 | 1 | **Opener**: the name over the most striking detail | 1 | 3–4 beats (1.5–2 s) | 0–2 s |
 | 2 | **Build** | about 40 % of the shots | 2 beats (1 s) | 2–17 s |
-| 3 | **Body** | about 35 % | 1 beat (0.5 s) | 17–23 s |
-| 4 | **Rush** | 4, 6 or 8 | half a beat (7–8 frames) | 23–24 s |
-| 5 | **Climax**: the biggest image of the film, held | 1 | about 2 s (4 beats), never under 1.5 s | 24–26 s |
+| 3 | **Body** | about 35 % | 1 beat (0.5 s) | 17–22.5 s |
+| 4 | **Rush** | 4, 6 or 8 | half a beat (7–8 frames) | 22.5–23.5 s |
+| 5 | **Climax**: the biggest image of the film, held | 1 | about 2.4 s (5 beats), never under 1.9 s; its last half second sinks to black | 23.5–26 s |
 | 6 | **Bridge**: 「这就是 / THIS IS」 | 1 | 1–1.8 s, in the score's breath | 26–27.5 s |
 | 7 | **Final**: the name card, bookend of the opener | 1 | 2–2.8 s, from the score's hit | 27.5–30 s |
 
@@ -20,10 +20,10 @@ What each part is for:
 
 - **Opener**: the most recognisable detail, with the title. It holds long enough to read.
 - **Build, body, rush**: one life, one place, one product moving faster and faster. Each step halves the shot length. Order the shots so the story runs forward (childhood to old age, morning to night, raw material to finished product).
-- **Climax**: the rush does not run into the end; it runs into **one big image that stays**: fireworks in a life story, the full skyline at night for a city, the product's reveal, the stadium crowd for a school. Give it real motion (a clip, not a still) and the strongest colour of the film. It sits on the score's fullest bars, just before the breath.
+- **Climax**: the rush does not run into the end; it runs into **one big image that stays**: fireworks in a life story, the full skyline at night for a city, the product's reveal, the stadium crowd for a school. Give it real motion (a clip that keeps its still's framing, § 6, not a still) and the strongest colour of the film. It sits on the score's fullest bars, just before the breath.
 - **Bridge**: the music drops away; 「这就是」 says the turn.
 - **Final**: the name lands on the hit and holds.
-- **The ending flows.** Everything up to the climax is hard cuts on the beat. From the climax on, the pictures melt: the climax dissolves into the bridge and the bridge into the final card, each over about half a second, the new picture fully in on its beat and the name fully in on the hit. Titles still change on the cut. Because the motif sits in the same place, the dissolve reads as one shape turning into the next (fireworks into the moon into the red egg).
+- **The ending breathes out.** Everything up to the climax is a hard cut on the beat. The climax is not cut off: over its last half second it sinks to black, title and all, like fireworks burning out, and the bridge rises out of the dark in about 0.3 s. Then the name lands on the hit with a hard cut. Two pictures are never on screen at once: a cross-dissolve of two arcs of different sizes reads as a double exposure (fireworks ghosting over the moon).
 
 `render.py` builds this curve on its own:
 
@@ -33,7 +33,7 @@ What each part is for:
 - How many build, body and rush shots there are follows from the time left and the shot count, so every film keeps the same shape.
 - The tempo is fitted to the onsets across the whole score, so the grid does not drift.
 
-You choose the shot count and order. To change the holds, set `"rhythm": {"climax": 2.4, "bridge": 1.2, "dissolve": 0.5}` (seconds; `"climax": 0` turns the climax off, `"dissolve": 0` makes the ending hard cuts too). To fix one shot's length, give it `"beats": 2`. To pin the hit, set `"hit": 27.6` (seconds), or `"hit": false`. Hand-written `cutFrames` are snapped to the nearest grid point.
+You choose the shot count and order. To change the holds, set `"rhythm": {"climax": 2.8, "bridge": 1.2, "dip": 0.5}` (seconds; `"climax": 0` turns the climax off, `"dip": 0` makes the ending hard cuts too). To fix one shot's length, give it `"beats": 2`. To pin the hit, set `"hit": 27.6` (seconds), or `"hit": false`. Hand-written `cutFrames` are snapped to the nearest grid point.
 
 ## 2. The motif
 
@@ -83,8 +83,8 @@ A film is stronger when real things look real. Mix the two:
 
 - **One camera for the whole film.** Every shot sits under the same very slow push (4 % over the film), anchored on the motif, so the arc never jumps, pumps or slides at a cut. Shots do not get their own zooms or pans: a fresh zoom on every half-second shot is what makes a fast cut feel shaky.
 - The life comes from **4–5 shots with real physical action**: pour, steam, rotate, open, fly. Use one action per generated clip, with a clear start and end, and a camera that stays put.
-- The renderer puts each clip back on the still it was made from (video models often return a slightly tighter shot) and steadies its camera while leaving the action alone. Where a clip falls short of the frame, the still shows through, matched in tone.
-- Hard cuts up to the climax; the two dissolves of the ending (§ 1) are the only transitions. No wipes, no zoom on the title, no shaky-cam.
+- **A clip keeps its still's framing.** The renderer puts each clip back on the still it was made from and steadies its camera while leaving the action alone. It may enlarge a clip by up to 8 % to fill the frame. A clip the video model zoomed or reframed beyond that is **dropped, and the shot shows its still**: a clip pasted into its still is never shown, because half the picture moves while the rest is frozen and the seam shows (a hand that is half alive).
+- Hard cuts everywhere except the climax's dip into the bridge (§ 1). No dissolves, no wipes, no zoom on the title, no shaky-cam.
 
 ## 7. Sound
 
@@ -95,7 +95,7 @@ A film is stronger when real things look real. Mix the two:
 ## 8. Opening and ending
 
 - The **first half-second** is the most striking recognisable detail, not a logo.
-- The rush builds into the climax, the biggest image, held for about 2 s. The final card is a held, quiet reveal of the name.
+- The rush builds into the climax, the biggest image, held for about 2.4 s, then burning out to black. The final card is a held, quiet reveal of the name.
 
 ## 9. Quality gates
 
@@ -109,5 +109,6 @@ Check all of these before handing over:
 - [ ] Titles are readable on the three brightest shots, at phone size.
 - [ ] The motif stays still across cuts; the 4–5 action shots show one clear action each.
 - [ ] The render reports **0 cuts off the beat grid** and a hit frame (or you pinned it). Length is 20–30 s and the frame size matches the ratio.
-- [ ] The climax, third from last, is the biggest moving image of the film and holds about 2 s; the rush runs straight into it, and it dissolves into the bridge, the bridge into the name.
+- [ ] The climax, third from last, is the biggest moving image of the film and holds about 2.4 s; the rush runs straight into it, it sinks to black, the bridge rises out of the dark and the name lands on the hit. No frame shows two pictures at once.
+- [ ] Every clip is one whole picture: `render.py` lists the clips it dropped for their stills, and neither the climax nor the opener is among them.
 - [ ] Faces appear only with permission. Prefer hands, backs and objects.

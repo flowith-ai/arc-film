@@ -41,7 +41,7 @@ Then choose **one motif size for the film** from the subject, as in STYLE § 2: 
 ## 3. Write the cut before generating
 
 - Build a 30–45-shot list for 20–30 seconds. Give every shot one different true detail, localized title, source/fact note, concrete single-image prompt, and camera/motion cue. Include enough visual variety that 30 facts do not become 30 near-identical pack shots.
-- Open with the most surprising recognizable detail in the first half-second. Let the middle accelerate through match cuts, then use a short “THIS IS / 这就是” bridge and a longer final subject/name reveal.
+- Follow the seven-part rhythm in STYLE § 1: opener, build, body, rush, **climax**, bridge, final. Open with the most surprising recognizable detail in the first half-second. Let the middle accelerate through match cuts into the climax, the biggest image of the film, placed **third from last** and made as a motion clip (fireworks, a skyline lighting up, a product reveal, a crowd). Then the short “THIS IS / 这就是” bridge and the longer final name reveal.
 - Create an original 20–30 second score, or use music the requester has permission to use. Never reuse music or edit timing from another film. Analyze the actual score and align cuts to its transients and pulse.
 
 ## 4. Find and generate the pictures
@@ -82,8 +82,9 @@ edit_image {"title": "07 Red egg", "prompt": "<the shot> … Composition: the ob
 // 4–5 motion shots from a still: about 320 credits for 4 s at 1080p, ready in 1–8 minutes.
 generate_video {"title": "07 Red egg, hand closes", "prompt": "one action, …", "model": "magi-2", "startFrame": "<the still's card ref>", "durationSeconds": 4, "resolution": "1080p", "generateAudio": false}
 
-// The score: about 90 credits. Ask for 2 s more than the film; it can come back a little short.
-generate_audio {"title": "Score", "prompt": "Original 24-second instrumental, 120 BPM, clear kick and percussion, …", "model": "bytedance/seed-audio-1.5", "kind": "music", "durationSeconds": 24}
+// The score: about 90–120 credits. Ask for 2 s more than the film; it can come back a little short.
+// Describe the shape in seconds of the film: for 30 s, fullest at 24–26 s, drums stop at 26 s, one wide hit at 27.5 s.
+generate_audio {"title": "Score", "prompt": "Original 32-second instrumental, 120 BPM, clear kick and percussion; builds steadily, fullest from 24 to 26 s, then the drums stop for a breath, one wide hit at 27.5 s with a long tail, …", "model": "bytedance/seed-audio-1.5", "kind": "music", "durationSeconds": 32}
 
 // Every call answers at once with a taskId and a card ref. Wait for each one:
 get_task {"taskId": "…", "waitSeconds": 50}
@@ -113,7 +114,7 @@ python3 scripts/render.py --shots work/shots.json --aspect 16:9 --language both,
 
 `--language both,en` writes `film-both.mp4` and `film-en.mp4` in one pass. What the renderer does, in order:
 
-1. Fits the score's tempo, finds its hit, and puts every cut on the beat grid (STYLE § 1).
+1. Fits the score's tempo, finds its hit, lays out the seven parts and puts every cut on the beat grid (STYLE § 1).
 2. Lays every picture on the motif: generated stills as composed, found pictures by their `arc`, clips onto their `still`.
 3. Steadies clips, runs one slow camera over the whole film, and levels brightness and colour between neighbours.
 4. Adds the titles and the vignette, and encodes H.264 with the score.
@@ -130,6 +131,7 @@ The fields it reads, besides `title`, `source` and `outro`:
 | `from` | a video shot's `source` | start time in the clip, seconds |
 | `stabilize` | a video shot's `source` | `false` to leave a clip's camera alone |
 | `beats` | a shot | fix this shot's length in beats (0.5, 1, 2, 3 …) |
+| `rhythm` | top | holds in seconds: `{"climax": 2.0, "bridge": 1.4, "final": 2.6, "opener": 1.75}`; `"climax": 0` turns it off |
 | `hit` | top | seconds where the final card starts, or `false` |
 | `cutFrames` | top | your own cut list; snapped to the grid |
 | `camera` | top | `{"push": 0.04, "overscan": 0.02}` |

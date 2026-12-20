@@ -2,26 +2,37 @@
 
 The look is a system, not a filter. Half of it is enforced by `scripts/render.py`; the other half lives in the shot list. Follow every rule below unless the request says otherwise.
 
-## 1. Structure
+## 1. Rhythm
 
-A film is 20–30 seconds at 30 fps with **30–45 shots**. Shot length follows one curve: hold, build, rush, breathe, reveal.
+A film is 20–30 seconds at 30 fps with **30–45 shots**. It has seven parts, always in this order. The pulse is the score's beat; at 120 BPM one beat is 0.5 s (15 frames).
 
-| Part | Shots | Length per shot |
-| --- | --- | --- |
-| Opener: name card | 1 | 1.2–1.8 s |
-| Build | first third | 2 beats (~1 s) |
-| Body | middle | 1 beat (~0.5 s) |
-| Rush | just before the bridge | half a beat (7–8 frames) |
-| Bridge: 「这就是 / THIS IS」 | 1 | 1–1.8 s, in the score's breath |
-| Final: name card | 1 | 2–2.8 s, from the score's hit; same image as the opener (bookend) |
+| # | Part | Shots | Each shot | Where in a 30 s film |
+| --- | --- | --- | --- | --- |
+| 1 | **Opener**: the name over the most striking detail | 1 | 3–4 beats (1.5–2 s) | 0–2 s |
+| 2 | **Build** | about 40 % of the shots | 2 beats (1 s) | 2–17 s |
+| 3 | **Body** | about 35 % | 1 beat (0.5 s) | 17–23 s |
+| 4 | **Rush** | 4, 6 or 8 | half a beat (7–8 frames) | 23–24 s |
+| 5 | **Climax**: the biggest image of the film, held | 1 | about 2 s (4 beats), never under 1.5 s | 24–26 s |
+| 6 | **Bridge**: 「这就是 / THIS IS」 | 1 | 1–1.8 s, in the score's breath | 26–27.5 s |
+| 7 | **Final**: the name card, bookend of the opener | 1 | 2–2.8 s, from the score's hit | 27.5–30 s |
+
+What each part is for:
+
+- **Opener**: the most recognisable detail, with the title. It holds long enough to read.
+- **Build, body, rush**: one life, one place, one product moving faster and faster. Each step halves the shot length. Order the shots so the story runs forward (childhood to old age, morning to night, raw material to finished product).
+- **Climax**: the rush does not run into the end; it runs into **one big image that stays**: fireworks in a life story, the full skyline at night for a city, the product's reveal, the stadium crowd for a school. Give it real motion (a clip, not a still) and the strongest colour of the film. It sits on the score's fullest bars, just before the breath.
+- **Bridge**: the music drops away; 「这就是」 says the turn.
+- **Final**: the name lands on the hit and holds.
 
 `render.py` builds this curve on its own:
 
-- **Every cut sits on the beat grid**: on the beat, or on the half-beat in the rush. Among nearby grid points it prefers the score's strongest accents, so cuts land on the downbeats you hear.
-- **The final card starts on the score's hit**: the first strong step up in loudness after the breath, 1.4–3.6 s before the end. The bridge sits in the breath before it.
+- The **last three shots** of the list are the climax, the bridge and the final card. Put your biggest image third from last.
+- **Every cut sits on the beat grid**: on the beat, or on the half-beat in the rush. The rush has an even number of flashes so it starts on a beat. Among nearby grid points it prefers the score's strongest accents, so cuts land on the downbeats you hear.
+- **The final card starts on the score's hit**: the first strong step up in loudness after the breath, 1.4–3.6 s before the end. The bridge sits in the breath before it, the climax before that. Without a hit, the final card simply holds the last 2.6 s.
+- How many build, body and rush shots there are follows from the time left and the shot count, so every film keeps the same shape.
 - The tempo is fitted to the onsets across the whole score, so the grid does not drift.
 
-You choose the shot count and order. To fix one shot's length, give it `"beats": 2`. To pin the hit, set `"hit": 27.6` (seconds), or `"hit": false` for a score without one. Hand-written `cutFrames` are snapped to the nearest grid point.
+You choose the shot count and order. To change the holds, set `"rhythm": {"climax": 2.4, "bridge": 1.2}` (seconds; `"climax": 0` turns the climax off). To fix one shot's length, give it `"beats": 2`. To pin the hit, set `"hit": 27.6` (seconds), or `"hit": false`. Hand-written `cutFrames` are snapped to the nearest grid point.
 
 ## 2. The motif
 
@@ -77,13 +88,13 @@ A film is stronger when real things look real. Mix the two:
 ## 7. Sound
 
 - Use an **original score** at 110–130 BPM with clear transients (kick and percussion).
-- Give it a breath before the end: the drums stop for a beat or two under a riser, then **one wide hit** under the final card, with a tail long enough to hold it. The renderer finds that hit.
+- Shape it like the cut: it grows through the build and the body, is **fullest under the climax**, then breathes (the drums stop for 1–1.5 s under a riser or a held note), then **one wide hit** under the final card, with a tail long enough to hold it. For a 30 s film: fullest at 24–26 s, breath at 26 s, hit near 27.5 s. The renderer finds that hit.
 - Never reuse another film's music or edit timing.
 
 ## 8. Opening and ending
 
 - The **first half-second** is the most striking recognisable detail, not a logo.
-- The rush builds to the biggest image just before the bridge. The final card is a held, quiet reveal of the name.
+- The rush builds into the climax, the biggest image, held for about 2 s. The final card is a held, quiet reveal of the name.
 
 ## 9. Quality gates
 
@@ -97,4 +108,5 @@ Check all of these before handing over:
 - [ ] Titles are readable on the three brightest shots, at phone size.
 - [ ] The motif stays still across cuts; the 4–5 action shots show one clear action each.
 - [ ] The render reports **0 cuts off the beat grid** and a hit frame (or you pinned it). Length is 20–30 s and the frame size matches the ratio.
+- [ ] The climax, third from last, is the biggest moving image of the film and holds about 2 s; the rush runs straight into it.
 - [ ] Faces appear only with permission. Prefer hands, backs and objects.

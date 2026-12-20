@@ -190,20 +190,37 @@ def _dp_segment(targets, weights, start, end, gf, on, strength, beat_f, step_f, 
         j = int(arg[j]); idx.append(j)
     return [int(g[k]) for k in reversed(idx)]
 
-def _profile(count: int, frames: float, closing: bool) -> np.ndarray:
-    """Decelerate-then-rush shot lengths (docs/STYLE.md section 1), scaled to the frames available."""
-    x = np.linspace(0, 1, count, dtype=np.float64)
-    raw = .22 + 1.03 * (1 - x) ** 1.35   # ~1 s build, ~0.5 s body, a few half-beat flashes before the bridge
-    raw[0] = 1.62
-    if closing and count > 1: raw[-1] = 2.8
-    if closing and count > 2: raw[-2] = 1.48
-    return raw / raw.sum() * frames
+# The rhythm, in seconds where it is a hold and in beats where it is a pulse (docs/STYLE.md section 1).
+RHYTHM = {'opener': 1.75, 'climax': 2.0, 'bridge': 1.4, 'final': 2.6}
+
+def _rhythm_targets(count: int, frames: float, beat_f: float, fps: int) -> list[float]:
+    """Opener, then build shots of 2 beats, body shots of 1 beat and rush shots of half a beat, in that order,
+    filling `frames`. The counts come from the time available, so every film keeps the same shape."""
+    opener = float(np.clip(round(RHYTHM['opener'] * fps / beat_f), 3, 4)) * beat_f
+    if count == 1:
+        return [frames]
+    M = count - 1
+    A = (frames - opener) / beat_f                     # beats left after the opener
+    z = int(min(M, 2 * np.clip(round(M * .09), 2, 4)))  # rush: 4, 6 or 8 flashes (even: it starts on a beat)
+    x = A - .5 * z - (M - z)                            # 2-beat build shots
+    if x < 0:                                           # more shots than time: more of them become flashes
+        x, z = 0, int(min(M, max(z, 2 * math.ceil(M - A))))
+    x = int(min(round(x), M - z))
+    y = M - z - x                                       # 1-beat body shots
+    long = 2.0
+    if y == 0 and x > 0:                                # few shots: the build shots hold longer
+        long = max(2.0, (A - .5 * z) / x)
+    return [opener] + [long * beat_f] * x + [beat_f] * y + [.5 * beat_f] * z
 
 def plan_cuts(count: int, total_frames: int, fps: int, env: np.ndarray, dt: float, period: float, phase: float, *,
-              hit: int | None = None, beats: list[float | None] | None = None, explicit: list[int] | None = None) -> list[int]:
-    """Shot boundaries [0, …, total_frames]: every cut on the beat grid, the final card on the hit when there is one."""
+              hit: int | None = None, beats: list[float | None] | None = None, explicit: list[int] | None = None,
+              rhythm: dict[str, float] | None = None) -> list[int]:
+    """Shot boundaries [0, …, total_frames]. The last three shots are the climax (the biggest image, held), the
+    bridge (in the score's breath) and the final card (on the hit); everything before them accelerates. Every cut
+    is on the beat grid; the final card starts on the hit when the score has one."""
     if count < 2 or total_frames < count * 4:
         raise ValueError('Need at least two shots and four frames per shot.')
+    R = {**RHYTHM, **(rhythm or {})}
     gf, on, strength, step_f = beat_grid(total_frames, fps, env, dt, period, phase)
     beat_f = period * fps
     min_gap = max(4, min(round(.16 * fps), int(step_f) - 1))
@@ -219,30 +236,49 @@ def plan_cuts(count: int, total_frames: int, fps: int, env: np.ndarray, dt: floa
             raise ValueError('cutFrames collide after snapping to the beat grid.')
         return cuts + [total_frames]
     beats = beats or [None] * count
-    def weights_targets(idx, frames, closing):
-        t = _profile(len(idx), frames, closing)
-        w = np.ones(len(idx))
-        w[0] = 4.0  # the opener carries the title: keep it readable
-        for k, i in enumerate(idx):
-            if beats[i]:
-                t[k] = float(beats[i]) * beat_f; w[k] = 25.0
-        return t, w
-    if hit is not None and count >= 4 and total_frames - hit >= fps * 1.2 and hit >= (count - 1) * 5:
-        lo, hi = hit - 1.9 * fps, hit - .9 * fps
+
+    def pick(target: float, lo: float, hi: float) -> int | None:
+        """The grid point nearest `target` in [lo, hi]: on the beat, on a strong accent when one is near."""
         cand = np.where((gf >= lo) & (gf <= hi))[0]
-        if len(cand):
-            c = ((hit - gf[cand] - 1.5 * fps) / (.5 * fps)) ** 2 + .6 * (~on[cand]) - .35 * strength[cand]
-            bridge = int(gf[cand[int(np.argmin(c))]])
-            t, w = weights_targets(list(range(count - 2)), bridge, False)
-            rest = _dp_segment(t, w, 0, bridge, gf, on, strength, beat_f, step_f, min_gap)
-            if rest is not None:
-                return [0, *rest, bridge, hit, total_frames]
-    t, w = weights_targets(list(range(count)), total_frames, True)
-    cuts = _dp_segment(t, w, 0, total_frames, gf, on, strength, beat_f, step_f, min_gap)
+        if not len(cand):
+            return None
+        c = ((gf[cand] - target) / (.5 * beat_f)) ** 2 + .6 * (~on[cand]) - .5 * strength[cand]
+        return int(gf[cand[int(np.argmin(c))]])
+
+    def hold(i: int, seconds: float) -> float:
+        return float(beats[i]) * beat_f if beats[i] else seconds * fps
+
+    tail: list[int] = []   # starts of the closing shots, earliest first
+    if count >= 4:
+        if hit is not None and fps * 1.2 <= total_frames - hit and hit >= (count - 1) * 5:
+            final = hit
+        else:
+            want = total_frames - hold(count - 1, R['final'])
+            final = pick(want, want - .6 * fps, want + .6 * fps)
+        if final is not None:
+            want = final - hold(count - 2, R['bridge'])
+            bridge = pick(want, final - 1.9 * fps, final - .9 * fps)
+            if bridge is not None:
+                tail = [bridge, final]
+                if count >= 7 and R['climax'] > 0:
+                    want = bridge - hold(count - 3, R['climax'])
+                    climax = pick(want, want - .5 * fps, want + .5 * fps)
+                    if climax is not None and climax > (count - 3) * 5:
+                        tail = [climax, bridge, final]
+    rest = count - len(tail)
+    end = tail[0] if tail else total_frames
+    t = _rhythm_targets(rest, end, beat_f, fps)
+    # The opener carries the title: keep it readable. The rush flashes stay flashes, so it runs straight into the
+    # climax; spare time goes to the longer shots instead.
+    w = [4.0] + [3.0 if x < .75 * beat_f else 1.0 for x in t[1:]]
+    for i in range(rest):
+        if beats[i]:
+            t[i] = float(beats[i]) * beat_f; w[i] = 25.0
+    cuts = _dp_segment(t, w, 0, end, gf, on, strength, beat_f, step_f, min_gap)
     if cuts is None:
         # More shots than grid points: even spacing, still monotonic.
-        cuts = [round(x) for x in np.linspace(0, total_frames, count + 1)[1:-1]]
-    return [0, *cuts, total_frames]
+        cuts = [round(x) for x in np.linspace(0, end, rest + 1)[1:-1]]
+    return [0, *cuts, *tail, total_frames]
 
 def assign_cut_frames(count: int, total_frames: int, fps: int, env: np.ndarray, dt: float, period: float, phase: float) -> list[int]:
     """Backward-compatible name for plan_cuts without a hit."""
@@ -557,7 +593,8 @@ def render_plan(manifest_path: Path,args: argparse.Namespace) -> dict[str,Any]:
     elif isinstance(hit_spec,(int,float)) and not isinstance(hit_spec,bool):hit=int(round(float(hit_spec)*fps))
     else:hit=find_hit(audio,env,delt,total,fps)
     explicit=data.get('cutFrames')
-    boundaries=plan_cuts(len(shots),total,fps,env,delt,period,phase,hit=hit,beats=[s.get('beats') for s in shots],explicit=explicit)
+    boundaries=plan_cuts(len(shots),total,fps,env,delt,period,phase,hit=hit,beats=[s.get('beats') for s in shots],explicit=explicit,
+                         rhythm=data.get('rhythm'))
     plan=[];undersized=[];soft=[]
     for i,s in enumerate(shots):
         srcinfo=s.get('source',{})

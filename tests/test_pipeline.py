@@ -35,9 +35,26 @@ class ArcPipelineTests(unittest.TestCase):
         grid={round((phase+k*period/2)*fps) for k in range(0,130)}
         self.assertTrue(all(c in grid for c in bounds[1:-2]),bounds)
         lengths=[b-a for a,b in zip(bounds,bounds[1:])]
-        self.assertGreaterEqual(lengths[0],36)            # the opener holds its title
+        self.assertGreaterEqual(lengths[0],45)            # the opener holds its title
         self.assertTrue(30<=lengths[-2]<=60)               # the bridge sits in the breath
-        self.assertGreater(sum(lengths[1:8]),sum(lengths[-9:-2]))  # it speeds up
+        self.assertTrue(50<=lengths[-3]<=70)               # the climax holds about two seconds
+        self.assertGreater(lengths[-3],max(lengths[1:-3]))  # and is the longest shot after the opener
+        rush=lengths[-9:-3]
+        self.assertTrue(all(6<=x<=9 for x in rush),rush)    # half-beat flashes run into it
+        self.assertGreater(sum(lengths[1:8]),sum(lengths[-10:-3]))  # it speeds up
+
+    def test_without_a_hit_the_closing_shots_still_hold(self):
+        fps=30;total=900;period=.5;phase=0;dt=.01
+        env=np.zeros(3200,dtype=np.float32)
+        for t in np.arange(phase,32,period):env[int(t/dt)]=1
+        L=[b-a for a,b in zip(*(lambda c:(c,c[1:]))(arc.plan_cuts(36,total,fps,env,dt,period,phase)))]
+        self.assertTrue(70<=L[-1]<=90 and 30<=L[-2]<=60 and 50<=L[-3]<=70,L[-3:])
+
+    def test_the_rhythm_counts_fill_the_time(self):
+        t=arc._rhythm_targets(34,729,15,30)
+        self.assertEqual(len(t),34)
+        self.assertAlmostEqual(sum(t),729,delta=15)
+        self.assertEqual(t[1:],sorted(t[1:],reverse=True))   # build, then body, then rush
 
     def test_hand_cut_frames_snap_to_the_grid(self):
         env=np.zeros(3000,dtype=np.float32)

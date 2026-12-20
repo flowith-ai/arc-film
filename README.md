@@ -97,7 +97,7 @@ python3 scripts/render.py --shots examples/<your-project>/shots.json --aspect 16
 - `sourceVertical` is used for 9:16 renders.
 - `from` is the offset into a video clip, in seconds. `still` is the image the clip was made from: the clip is lined up on it.
 - `arc` tells where a found picture's own circle is (fractions of its width, height, width); `arc_guide.py fit` proposes it.
-- `beats` fixes one shot's length in beats; `hit` (seconds, or `false`) pins the final card; `cutFrames` is your own cut list, snapped to the beat grid.
+- The last three shots are the climax, the bridge and the final card: put the biggest image third from last. `rhythm` changes their holds (seconds). `beats` fixes one shot's length in beats; `hit` (seconds, or `false`) pins the final card; `cutFrames` is your own cut list, snapped to the beat grid.
 - `camera` (`push`, `overscan`) and `grade` (`level`, `unify`) tune the one camera and the levelling. See [`SKILL.md`](SKILL.md) § 5.
 - Mark the last shot with `"outro": true` to get the larger final card.
 - An optional `crop` (`[x, y, w, h]`, normalised) is applied before any resampling. `--superres` can call an installed `realesrgan-ncnn-vulkan`. Generating native frames is always sharper than enlarging crops.
@@ -107,7 +107,7 @@ python3 scripts/render.py --shots examples/<your-project>/shots.json --aspect 16
 
 - **Beat:** spectral-flux onsets and an autocorrelation tempo estimate (120 BPM prior, half-time correction), then a least-squares fit of period and phase to the onset peaks, so the grid stays within a few milliseconds over 30 seconds.
 - **Hit:** the first strong step up in loudness after the score's breath, near the end, starts the final card.
-- **Cuts:** dynamic programming over the beat grid. Every cut lands on a beat, or on a half-beat in the rush; strong accents are preferred. It follows the hold–build–rush–reveal curve from the style spec.
+- **Cuts:** seven parts in order: opener, build (2 beats a shot), body (1 beat), rush (half a beat), a held climax (about 2 s, the biggest image), the bridge in the score's breath and the final card on the hit. Dynamic programming over the beat grid places every cut on a beat, or a half-beat in the rush, preferring strong accents.
 - **Picture:** every source is mapped onto the motif by one affine warp per frame: stills as composed, found photos by their own circle, clips onto their still (feature matching), with the clip's camera wobble removed. One very slow push, anchored on the motif, is shared by every shot, so the arc never moves at a cut. Large stills are pre-shrunk once, so fine textures do not shimmer.
 - **Grade:** per-shot tone curves pull each shot's brightness and colour toward its neighbours, so fast cuts do not flash. Black and white stay put. A light vignette is applied throughout.
 - **Titles:** each title zone is measured and darkened with a smoothstep gradient. Pillow draws the titles and FFmpeg encodes picture and score together.

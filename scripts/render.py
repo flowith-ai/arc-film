@@ -191,7 +191,9 @@ def _dp_segment(targets, weights, start, end, gf, on, strength, beat_f, step_f, 
     return [int(g[k]) for k in reversed(idx)]
 
 # The rhythm, in seconds where it is a hold and in beats where it is a pulse (docs/STYLE.md section 1).
-RHYTHM = {'opener': 1.75, 'climax': 2.0, 'bridge': 1.4, 'final': 2.6}
+# `dissolve`: the ending is the one place without hard cuts: the climax melts into the bridge and the bridge into the
+# final card over this long, each new picture fully in on its beat (the name on the hit).
+RHYTHM = {'opener': 1.75, 'climax': 2.0, 'bridge': 1.4, 'final': 2.6, 'dissolve': .5}
 
 def _rhythm_targets(count: int, frames: float, beat_f: float, fps: int) -> list[float]:
     """Opener, then build shots of 2 beats, body shots of 1 beat and rush shots of half a beat, in that order,
@@ -627,12 +629,19 @@ def render_plan(manifest_path: Path,args: argparse.Namespace) -> dict[str,Any]:
         print(f"Warning: {len(undersized)} still source(s) are small for {aspect}: {short}. Generate native-ratio stills or use --superres.",file=sys.stderr)
     if soft:
         print(f"Warning: {len(soft)} found picture(s) are enlarged a lot to meet the motif and may look soft: {', '.join(soft[:8])}.",file=sys.stderr)
+    dissolve=float({**RHYTHM,**(data.get('rhythm') or {})}['dissolve'])
+    fades={}
+    if dissolve>0 and len(plan)>=4:
+        for k in (len(plan)-2,len(plan)-1):
+            d=min(round(dissolve*fps),int(plan[k-1]['duration']*.45))
+            if d>=3:fades[k]=d
     on=beat_grid(total,fps,env,delt,period,phase)[0]
     off=[c for c in boundaries[1:-1] if c!=hit and not np.any(np.abs(on-c)<=0)]
     return {'shots':plan,'audio':str(audio_src),'width':width,'height':height,'fps':fps,'frames':total,
-            'motif':motif,'camera':{'push':push,'overscan':overscan},'grade':{'level':level,'unify':unify},
+            'motif':motif,'camera':{'push':push,'overscan':overscan},'grade':{'level':level,'unify':unify},'fades':fades,
             'analysis':{'estimatedBpm':round(bpm,2),'beatPeriodSeconds':round(period,4),'phaseSeconds':round(phase,4),
                         'hitFrame':hit,'cutFrames':boundaries,'cutsOffGrid':len(off),
+                        'dissolveFrames':{plan[k]['id']:d for k,d in fades.items()},
                         'motif':{'cx':round(motif[0],1),'baseline':round(motif[1],1),'radius':round(motif[2],1)}}}
 
 # ---------------------------------------------------------------- render
@@ -769,8 +778,11 @@ def render_mp4(plan: dict[str,Any], output: Path | dict[str,Path], crf: int=18, 
         prev,prev_after=m0,m1
     poster_frame=None
     try:
-        for k,shot in enumerate(plan['shots']):
-            prep=prepare_shot(shot,plan)
+        cache={}
+        def assets(k):
+            # A shot's pixels, its title overlays and its darkening; made once, also for a dissolve's pre-roll.
+            if k in cache:return cache[k]
+            shot=plan['shots'][k];prep=prepare_shot(shot,plan)
             scrim=scrim_opacity(image_brightness(Image.fromarray(apply_lut(samples[k],luts[k])),shot['titleArea']))
             overlays={}
             for lang in outputs:
@@ -781,9 +793,20 @@ def render_mp4(plan: dict[str,Any], output: Path | dict[str,Path], crf: int=18, 
                 overlays[lang]=(slice(y0,y1),slice(x0,x1),arr[y0:y1,x0:x1,:3],arr[y0:y1,x0:x1,3:4]/255)
             has_title=any(v is not None for v in overlays.values())
             mult=(vignette*(1-(scrim*fade)[:,None]*(1 if has_title else 0)))[...,None].astype(np.float32)
+            cache[k]=(prep,overlays,mult);return cache[k]
+        fades=plan.get('fades',{})
+        for k,shot in enumerate(plan['shots']):
+            prep,overlays,mult=assets(k)
+            D=fades.get(k+1,0)
             for local in range(shot['duration']):
                 g=shot['from']+local
                 base=apply_lut(frame_at(prep,local,g,plan),luts[k]).astype(np.float32)*mult
+                if D and local>=shot['duration']-D:
+                    # Dissolve: the next shot comes in under this one and is fully there on the cut (its beat).
+                    nprep,_,nmult=assets(k+1)
+                    a=(local-(shot['duration']-D)+1)/(D+1);a=a*a*(3-2*a)
+                    nxt=apply_lut(frame_at(nprep,0,g,plan),luts[k+1]).astype(np.float32)*nmult
+                    base=base*(1-a)+nxt*a
                 for lang,(enc,_) in encoders.items():
                     o=overlays[lang]
                     if o is None:pic=base
@@ -793,7 +816,7 @@ def render_mp4(plan: dict[str,Any], output: Path | dict[str,Path], crf: int=18, 
                     out=np.clip(pic+.5,0,255).astype(np.uint8)
                     enc.stdin.write(out.tobytes())
                     if poster and poster_frame is None and shot['outro'] and local>=shot['duration']//2:poster_frame=out
-            del prep
+            cache.pop(k,None)
             print(f"Rendered shot {shot['id']} ({shot['from']+shot['duration']}/{total} frames)",flush=True)
         for enc,cmd in encoders.values():
             enc.stdin.close()

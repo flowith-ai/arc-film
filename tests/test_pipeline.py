@@ -160,6 +160,9 @@ class DemoProjectTests(unittest.TestCase):
         self.assertGreaterEqual(min(lengths),5)
         self.assertGreater(lengths[-1],max(lengths[1:-2]))
         self.assertGreater(sum(lengths[:6]),sum(lengths[-10:-2]))
+        n=len(self.manifest['shots'])
+        self.assertEqual(sorted(plan['fades']),[n-2,n-1])          # the ending dissolves, nothing else does
+        self.assertTrue(all(3<=d<=lengths[k-1]*.45 for k,d in plan['fades'].items()))
 
 
 class ArcGuideTests(unittest.TestCase):

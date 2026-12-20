@@ -41,7 +41,7 @@ Then choose **one motif size for the film** from the subject, as in STYLE § 2: 
 ## 3. Write the cut before generating
 
 - Build a 30–45-shot list for 20–30 seconds. Give every shot one different true detail, localized title, source/fact note, concrete single-image prompt, and camera/motion cue. Include enough visual variety that 30 facts do not become 30 near-identical pack shots.
-- Follow the seven-part rhythm in STYLE § 1: opener, build, body, rush, **climax**, bridge, final. Open with the most surprising recognizable detail in the first half-second. Let the middle accelerate through match cuts into the climax, the biggest image of the film, placed **third from last** and made as a motion clip (fireworks, a skyline lighting up, a product reveal, a crowd). Then the short “THIS IS / 这就是” bridge and the longer final name reveal.
+- Follow the seven-part rhythm in STYLE § 1: opener, build, body, rush, **climax**, bridge, final. Open with the most surprising recognizable detail in the first half-second. Let the middle accelerate through match cuts into the climax, the biggest image of the film, placed **third from last** and made as a motion clip (fireworks, a skyline lighting up, a product reveal, a crowd). Then the short “THIS IS / 这就是” bridge and the longer final name reveal; the renderer dissolves the climax into the bridge and the bridge into the name, so the ending flows.
 - Create an original 20–30 second score, or use music the requester has permission to use. Never reuse music or edit timing from another film. Analyze the actual score and align cuts to its transients and pulse.
 
 ## 4. Find and generate the pictures
@@ -131,7 +131,7 @@ The fields it reads, besides `title`, `source` and `outro`:
 | `from` | a video shot's `source` | start time in the clip, seconds |
 | `stabilize` | a video shot's `source` | `false` to leave a clip's camera alone |
 | `beats` | a shot | fix this shot's length in beats (0.5, 1, 2, 3 …) |
-| `rhythm` | top | holds in seconds: `{"climax": 2.0, "bridge": 1.4, "final": 2.6, "opener": 1.75}`; `"climax": 0` turns it off |
+| `rhythm` | top | holds in seconds: `{"climax": 2.0, "bridge": 1.4, "final": 2.6, "opener": 1.75, "dissolve": 0.5}`; `"climax": 0` turns the climax off, `"dissolve": 0` makes the ending hard cuts |
 | `hit` | top | seconds where the final card starts, or `false` |
 | `cutFrames` | top | your own cut list; snapped to the grid |
 | `camera` | top | `{"push": 0.04, "overscan": 0.02}` |

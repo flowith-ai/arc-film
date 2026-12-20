@@ -1,28 +1,42 @@
 #!/usr/bin/env python3
-"""One-command arc-film renderer: shot manifest + music -> beat-snapped H.264 MP4."""
+"""One-command arc-film renderer: shot manifest + music -> beat-locked H.264 MP4.
+
+Three rules make the cut feel steady:
+  * One camera for the whole film. Every shot sits under the same very slow push, anchored on the motif, so the arc
+    never jumps, pumps or slides at a cut. Shots do not get their own zooms or pans.
+  * Every cut lands on the score's beat grid (half-beats in the rush), and the final card lands on the score's hit.
+  * Neighbouring shots are levelled toward each other in brightness and colour, so fast cuts do not strobe.
+"""
 from __future__ import annotations
-import argparse, hashlib, json, math, os, shutil, subprocess, sys, tempfile, warnings
+import argparse, hashlib, json, math, os, shutil, subprocess, sys
 from pathlib import Path
 from typing import Any
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from arc_guide import geometry  # noqa: E402  one source of truth for the motif
+
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / 'public' / '.arc-film-cache'
 FPS_DEFAULT = 30
+SR = 22050
+# The onset curve peaks this much before the audible attack (window length and smoothing); measured on clicks.
+ONSET_LATENCY = .028
+IMAGE_EXT = ('.jpg', '.jpeg', '.png', '.webp')
 
 def run(cmd: list[str], *, capture: bool = False) -> bytes | str:
     p = subprocess.run(cmd, check=True, stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE if capture else None)
     return p.stdout if capture else ''
 
-def decoded_audio(path: Path, sr: int = 22050) -> np.ndarray:
+def decoded_audio(path: Path, sr: int = SR) -> np.ndarray:
     raw = run(['ffmpeg','-v','error','-i',str(path),'-vn','-ac','1','-ar',str(sr),'-f','f32le','pipe:1'], capture=True)
     audio = np.frombuffer(raw, dtype='<f4').astype(np.float32)
     if len(audio) < sr * 2:
         raise ValueError('Music must contain at least two seconds of decodable audio.')
     return audio
 
-def onset_curve(audio: np.ndarray, sr: int = 22050, win: int = 1024, hop: int = 256) -> tuple[np.ndarray,float,float,float,float]:
+def onset_curve(audio: np.ndarray, sr: int = SR, win: int = 1024, hop: int = 256) -> tuple[np.ndarray,float,float,float,float]:
     if len(audio) < win:
         audio = np.pad(audio, (0,win-len(audio)))
     frames = np.lib.stride_tricks.sliding_window_view(audio, win)[::hop]
@@ -51,8 +65,6 @@ def onset_curve(audio: np.ndarray, sr: int = 22050, win: int = 1024, hop: int = 
     if hi <= lo or np.max(ac[lo:hi+1]) <= 0:
         period = .5
     else:
-        # Small preference for a moderately brisk tempo; avoid mistaking a half-time
-        # snare interval for the main grid when the half-period is also strongly present.
         lags = np.arange(lo,hi+1)
         vals = ac[lags] / np.maximum(ac[0],1e-9)
         vals *= np.where(lags*dt < .39, .95, 1.0)
@@ -61,10 +73,9 @@ def onset_curve(audio: np.ndarray, sr: int = 22050, win: int = 1024, hop: int = 
         vals *= np.exp(-.5*(np.log2((60/(lags*dt))/120)/1.0)**2)
         lag = int(lags[np.argmax(vals)])
         period = lag*dt
-        # If the pulse estimator latched onto every second beat, use the stronger half-grid.
-        half = lag//2
         # Backbeats (snare on 2 and 4) make the half-time lag strongest; below ~80 BPM a
         # clearly present half-period is taken as the beat.
+        half = lag//2
         if half >= lo and ac[half] > ac[lag]*(.45 if lag*dt > .75 else .78):
             period = half*dt
     # Choose the beat phase that lands most often on audible transients.
@@ -74,70 +85,170 @@ def onset_curve(audio: np.ndarray, sr: int = 22050, win: int = 1024, hop: int = 
         ids=np.arange(phase,len(env),candidates)
         phase_scores.append(float(env[ids].mean()) if len(ids) else 0)
     phase=int(np.argmax(phase_scores))*dt
+    # The lag search is one hop (~12 ms) coarse: over 30 s that drifts by more than a frame. Fit period and phase
+    # to the onset peaks found near each predicted beat (sub-hop peak positions, weighted by strength).
+    at=np.arange(len(env))*dt
+    ks,ts,ws=[],[],[]
+    for k in range(int(at[-1]/period)+1):
+        c=phase+k*period
+        lo_i,hi_i=max(1,int((c-.07)/dt)),min(len(env)-2,int((c+.07)/dt))
+        if hi_i<=lo_i:continue
+        i=lo_i+int(np.argmax(env[lo_i:hi_i+1]))
+        if env[i]<.25:continue
+        a_,b_,c_=env[i-1],env[i],env[i+1];den=a_-2*b_+c_
+        off=.5*(a_-c_)/den if abs(den)>1e-9 else 0
+        ks.append(k);ts.append((i+float(np.clip(off,-.5,.5)))*dt);ws.append(float(env[i]))
+    if len(ks)>=8:
+        W=np.sqrt(np.array(ws));A=np.vstack([ks,np.ones(len(ks))]).T
+        (p_fit,ph_fit),*_=np.linalg.lstsq(A*W[:,None],np.array(ts)*W,rcond=None)
+        if abs(p_fit-period)<.02*period:period,phase=float(p_fit),float(ph_fit)
+    phase=(phase+ONSET_LATENCY)%period
     bpm=60/period if period else 120
     return env,dt,period,phase,bpm
 
-def assign_cut_frames(count: int, total_frames: int, fps: int, env: np.ndarray, dt: float, period: float, phase: float) -> list[int]:
-    """Place hard cuts on nearby score accents with a decelerating end hold."""
-    if count < 2 or total_frames < count*4:
+# ---------------------------------------------------------------- cuts
+
+def beat_grid(total_frames: int, fps: int, env: np.ndarray, dt: float, period: float, phase: float):
+    """Frames of the half-beat grid (the beat grid above 150 BPM) inside the film, whether each is on a beat, and
+    how strong the score is there."""
+    per = 2 if period > .40 else 1
+    step = period / per
+    ks = np.arange(math.ceil(-phase / step), math.floor((total_frames / fps - phase) / step) + 1)
+    times = phase + ks * step
+    frames = np.round(times * fps).astype(int)
+    keep = (frames >= 1) & (frames <= total_frames - 1)
+    ks, times, frames = ks[keep], times[keep], frames[keep]
+    frames, first = np.unique(frames, return_index=True)
+    ks, times = ks[first], times[first]
+    at = np.arange(len(env)) * dt + ONSET_LATENCY
+    strength = np.array([float(env[(at >= t - .04) & (at <= t + .04)].max(initial=0)) for t in times])
+    return frames, (ks % per == 0), strength, step * fps
+
+def find_hit(audio: np.ndarray, env: np.ndarray, dt: float, total_frames: int, fps: int, sr: int = SR) -> int | None:
+    """The score's drop: the first strong step up in loudness after a quieter stretch (riser, breath, hit), where
+    the final card belongs (1.4–3.6 s before the end). Loudness, not spectral flux: a noise riser has plenty of
+    flux but no weight. Returns the frame where the hit's attack starts, or None when there is no clear hit."""
+    T = total_frames / fps
+    hop = int(sr * .01)
+    step = hop / sr  # ~10 ms
+    n = len(audio) // hop
+    if n < 100:
+        return None
+    rms = np.sqrt((audio[:n * hop].reshape(n, hop) ** 2).mean(1) + 1e-12)
+    loud = float(np.percentile(rms, 90)) or 1e-6
+    cands = []
+    for j in range(max(70, int((T - 3.6) / step)), min(n - 30, int((T - 1.4) / step) + 1)):
+        if rms[j] < 1.6 * rms[j - 1] and rms[j] < 1.6 * rms[j - 2]:
+            continue  # only where the level steps up
+        before, after = float(rms[j - 70:j - 4].mean()), float(rms[j:j + 30].mean())
+        peak = float(rms[j:j + 12].max())
+        if after >= .3 * loud and after / (before + .01 * loud) >= 3:
+            cands.append((j, peak))
+    if not cands:
+        return None
+    top = max(p for _, p in cands)
+    j, peak = next(c for c in cands if c[1] >= .6 * top)  # the first strong one, not the loudest tail after it
+    while j > 1 and rms[j - 1] > .35 * peak:  # back to where the attack starts
+        j -= 1
+    return int(round(j * step * fps))
+
+def _dp_segment(targets, weights, start, end, gf, on, strength, beat_f, step_f, min_gap):
+    """Choose len(targets)-1 cuts on grid frames inside (start, end)."""
+    K = len(targets)
+    if K == 1:
+        return []
+    sel = (gf > start + min_gap - 1) & (gf < end - min_gap + 1)
+    g, o, s = gf[sel].astype(float), on[sel], strength[sel]
+    M = len(g)
+    if M < K - 1:
+        return None
+    INF = 1e12
+    def dur(i, d):
+        t = targets[i]
+        return weights[i] * ((d - t) / max(t, step_f)) ** 2
+    def point(i):
+        off = (~o) & (targets[i] > .75 * beat_f)  # a cut on the "and" only in the rush
+        return .6 * off - .5 * s
+    prev = dur(0, g - start) + point(0)
+    prev[g - start < min_gap] = INF
+    D = g[None, :] - g[:, None]
+    bad = D < min_gap
+    backs = []
+    for i in range(1, K - 1):
+        c = prev[:, None] + dur(i, D)
+        c[bad] = INF
+        arg = np.argmin(c, axis=0)
+        prev = c[arg, np.arange(M)] + point(i)
+        backs.append(arg)
+    last = prev + dur(K - 1, end - g)
+    last[end - g < min_gap] = INF
+    j = int(np.argmin(last))
+    if last[j] >= INF / 2:
+        return None
+    idx = [j]
+    for arg in reversed(backs):
+        j = int(arg[j]); idx.append(j)
+    return [int(g[k]) for k in reversed(idx)]
+
+def _profile(count: int, frames: float, closing: bool) -> np.ndarray:
+    """Decelerate-then-rush shot lengths (docs/STYLE.md section 1), scaled to the frames available."""
+    x = np.linspace(0, 1, count, dtype=np.float64)
+    raw = .22 + 1.03 * (1 - x) ** 1.35   # ~1 s build, ~0.5 s body, a few half-beat flashes before the bridge
+    raw[0] = 1.62
+    if closing and count > 1: raw[-1] = 2.8
+    if closing and count > 2: raw[-2] = 1.48
+    return raw / raw.sum() * frames
+
+def plan_cuts(count: int, total_frames: int, fps: int, env: np.ndarray, dt: float, period: float, phase: float, *,
+              hit: int | None = None, beats: list[float | None] | None = None, explicit: list[int] | None = None) -> list[int]:
+    """Shot boundaries [0, …, total_frames]: every cut on the beat grid, the final card on the hit when there is one."""
+    if count < 2 or total_frames < count * 4:
         raise ValueError('Need at least two shots and four frames per shot.')
-    raw=np.linspace(1.25,.40,count,dtype=np.float64)
-    raw[0]=1.62
-    if count > 1: raw[-1]=2.8
-    if count > 2: raw[-2]=1.48
-    ideal=np.cumsum(raw/raw.sum()*total_frames)[:-1]
-    accent_times=np.arange(len(env))*dt
-    strength=np.interp(np.arange(total_frames)/fps,accent_times,env,left=0,right=0)
-    min_gap=max(5,round(.16*fps))
-    frame_ids=np.arange(total_frames,dtype=np.int32)
-    valid_frames=np.arange(1,total_frames,dtype=np.int32)
-    dp_prev=np.full(total_frames,np.inf); back=[]
-    grid_period=period/2 if period > .40 else period
-    grid_distance=np.abs(((frame_ids/fps-phase+grid_period/2)%grid_period)-grid_period/2)/max(grid_period/2,1e-6)
-    for k,target in enumerate(ideal):
-        timing=((frame_ids-target)/max(fps*.18,1))**2*1.8
-        pulse=(grid_distance**2)*.36
-        accent=-.88*strength
-        local=timing+pulse+accent
-        if k==0:
-            dp_prev[valid_frames]=local[valid_frames]
-            back.append(np.full(total_frames,-1,dtype=np.int32))
-            continue
-        # Prefix minima implement the minimum inter-cut spacing in O(shots*frames).
-        # Recover the best predecessor index for each allowed cut frame.
-        pref=np.full(total_frames,np.inf);arg=np.full(total_frames,-1,dtype=np.int32)
-        best=np.inf;best_i=-1
-        for t in range(total_frames):
-            q=t-min_gap
-            if q>=0 and dp_prev[q]<best:
-                best=float(dp_prev[q]);best_i=q
-            pref[t]=best;arg[t]=best_i
-        cur=np.full(total_frames,np.inf);cur[valid_frames]=local[valid_frames]+pref[valid_frames]
-        back.append(arg);dp_prev=cur
-    # Keep the last shot long enough for the final name card.
-    last_end=total_frames
-    valid=np.arange(total_frames)
-    final_cost=dp_prev.copy()
-    # A modest endpoint cost preserves the designed final hold without defeating audio sync.
-    final_cost += np.maximum(0, fps*1.25-(last_end-valid))**2/(fps**2)*.16
-    t=int(np.argmin(final_cost))
-    cuts=[t]
-    for b in reversed(back[1:]):
-        t=int(b[t])
-        if t<0: break
-        cuts.append(t)
-    cuts=list(reversed(cuts))
-    if len(cuts)!=count-1:
-        # Safe fallback: still accelerate with score-aware local snapping, respecting gaps.
-        cuts=[]
-        for target in ideal:
-            lo=max((cuts[-1]+min_gap) if cuts else 1, round(target-fps*.16))
-            hi=min(total_frames-1, round(target+fps*.16))
-            if hi<lo: hi=lo
-            region=np.arange(lo,hi+1)
-            costs=((region-target)/max(fps*.16,1))**2-strength[region]*.45
-            cuts.append(int(region[np.argmin(costs)]))
-    return [0,*cuts,total_frames]
+    gf, on, strength, step_f = beat_grid(total_frames, fps, env, dt, period, phase)
+    beat_f = period * fps
+    min_gap = max(4, min(round(.16 * fps), int(step_f) - 1))
+    if explicit:
+        if len(explicit) != count + 1 or explicit[0] != 0 or explicit[-1] != total_frames:
+            raise ValueError(f'cutFrames must hold {count + 1} frames from 0 to {total_frames}.')
+        cuts = [0]
+        for c in explicit[1:-1]:
+            j = int(np.argmin(np.abs(gf - c))) if len(gf) else -1
+            snapped = int(gf[j]) if j >= 0 and abs(gf[j] - c) <= step_f / 2 + .5 else int(c)
+            cuts.append(max(snapped, cuts[-1] + 1))
+        if any(b <= a for a, b in zip(cuts, cuts[1:] + [total_frames])):
+            raise ValueError('cutFrames collide after snapping to the beat grid.')
+        return cuts + [total_frames]
+    beats = beats or [None] * count
+    def weights_targets(idx, frames, closing):
+        t = _profile(len(idx), frames, closing)
+        w = np.ones(len(idx))
+        w[0] = 4.0  # the opener carries the title: keep it readable
+        for k, i in enumerate(idx):
+            if beats[i]:
+                t[k] = float(beats[i]) * beat_f; w[k] = 25.0
+        return t, w
+    if hit is not None and count >= 4 and total_frames - hit >= fps * 1.2 and hit >= (count - 1) * 5:
+        lo, hi = hit - 1.9 * fps, hit - .9 * fps
+        cand = np.where((gf >= lo) & (gf <= hi))[0]
+        if len(cand):
+            c = ((hit - gf[cand] - 1.5 * fps) / (.5 * fps)) ** 2 + .6 * (~on[cand]) - .35 * strength[cand]
+            bridge = int(gf[cand[int(np.argmin(c))]])
+            t, w = weights_targets(list(range(count - 2)), bridge, False)
+            rest = _dp_segment(t, w, 0, bridge, gf, on, strength, beat_f, step_f, min_gap)
+            if rest is not None:
+                return [0, *rest, bridge, hit, total_frames]
+    t, w = weights_targets(list(range(count)), total_frames, True)
+    cuts = _dp_segment(t, w, 0, total_frames, gf, on, strength, beat_f, step_f, min_gap)
+    if cuts is None:
+        # More shots than grid points: even spacing, still monotonic.
+        cuts = [round(x) for x in np.linspace(0, total_frames, count + 1)[1:-1]]
+    return [0, *cuts, total_frames]
+
+def assign_cut_frames(count: int, total_frames: int, fps: int, env: np.ndarray, dt: float, period: float, phase: float) -> list[int]:
+    """Backward-compatible name for plan_cuts without a hit."""
+    return plan_cuts(count, total_frames, fps, env, dt, period, phase)
+
+# ---------------------------------------------------------------- pictures
 
 def image_brightness(image: Image.Image, area: list[float] | None = None) -> float:
     image=image.convert('RGB')
@@ -152,20 +263,17 @@ def scrim_opacity(brightness: float) -> float:
     """Map a bright title-zone reading to a stronger dark title scrim."""
     return float(np.clip(.20 + (brightness-.28)*.90, .18, .86))
 
-def frame_for_video(path: Path, seconds: float) -> Image.Image:
-    raw=run(['ffmpeg','-v','error','-ss',str(max(0,seconds)),'-i',str(path),'-frames:v','1','-f','image2pipe','-vcodec','png','pipe:1'],capture=True)
-    from io import BytesIO
-    return Image.open(BytesIO(raw)).convert('RGB')
-
 def materialize(src: Path, public_cache: Path, crop: list[float] | None, output_size: tuple[int,int], superres: str | None) -> tuple[str, int, int]:
     digest=hashlib.sha1((str(src.resolve())+str(src.stat().st_mtime_ns)+str(crop)+str(output_size)+str(superres)+'v2').encode()).hexdigest()[:12]
     ext=src.suffix.lower() or '.bin'
+    if ext in IMAGE_EXT and not crop and not superres:
+        with Image.open(src) as im:return str(src.resolve()),im.width,im.height
     target=public_cache/f'{digest}{ext}'
     if target.exists():
-        if ext in ['.jpg','.jpeg','.png','.webp']:
+        if ext in IMAGE_EXT:
             with Image.open(target) as im:return str(target.resolve()),im.width,im.height
         return str(target.resolve()),0,0
-    if ext in ['.jpg','.jpeg','.png','.webp']:
+    if ext in IMAGE_EXT:
         with Image.open(src) as original:
             im=original.convert('RGB')
             if crop:
@@ -174,8 +282,6 @@ def materialize(src: Path, public_cache: Path, crop: list[float] | None, output_
                 w,h=im.size;x,y,cw,ch=crop
                 im=im.crop((round(x*w),round(y*h),round((x+cw)*w),round((y+ch)*h)))
                 tw,th=output_size
-                # Crop first at source resolution. Optional AI SR can restore edges; the
-                # deterministic fallback uses Lanczos + restrained unsharp masking.
                 if superres:
                     tmp=public_cache/f'{digest}.crop.png';im.save(tmp)
                     up=public_cache/f'{digest}.sr.png'
@@ -186,67 +292,146 @@ def materialize(src: Path, public_cache: Path, crop: list[float] | None, output_
                     if scale>1.01:
                         im=im.resize((round(im.width*scale),round(im.height*scale)),Image.Resampling.LANCZOS)
                         im=im.filter(ImageFilter.UnsharpMask(radius=1.15,percent=115,threshold=3))
+            target.parent.mkdir(parents=True,exist_ok=True)
             im.save(target,quality=96,subsampling=0,optimize=True)
         with Image.open(target) as im:return str(target.resolve()),im.width,im.height
-    target.parent.mkdir(parents=True,exist_ok=True)
-    shutil.copy2(src,target)
-    return str(target.resolve()),0,0
+    return str(src.resolve()),0,0
 
-def render_plan(manifest_path: Path,args: argparse.Namespace) -> dict[str,Any]:
-    data=json.loads(manifest_path.read_text(encoding='utf-8'))
-    shots=data.get('shots',[])
-    if len(shots)<2: raise ValueError('The shot list needs at least two shots.')
-    if len(shots)>120: raise ValueError('Maximum 120 shots per film.')
-    audio_src=(manifest_path.parent/data['music']).resolve()
-    if not audio_src.is_file(): raise FileNotFoundError(f'Music not found: {audio_src}')
-    audio,delt,period,phase,bpm=onset_curve(decoded_audio(audio_src))
-    duration=float(args.duration or data.get('durationSeconds',20))
-    if not 20<=duration<=30: raise ValueError('Film duration must be between 20 and 30 seconds.')
-    fps=args.fps or int(data.get('fps',FPS_DEFAULT));total=round(duration*fps)
-    if args.aspect=='16:9':width,height=1920,1080
-    else:width,height=1080,1920
-    public_cache=CACHE;public_cache.mkdir(parents=True,exist_ok=True)
-    audio_rel,_,_=materialize(audio_src,public_cache,None,(width,height),None)
-    boundaries=assign_cut_frames(len(shots),total,fps,audio,delt,period,phase)
-    plan=[];undersized=[]
-    for i,s in enumerate(shots):
-        srcinfo=s.get('source',{})
-        if isinstance(srcinfo,str):srcinfo={'type':'image','src':srcinfo}
-        source_type=srcinfo.get('type','image')
-        # Portrait-specific sources prevent a severe landscape-center crop.
-        name=srcinfo.get('src') or srcinfo.get('source')
-        vertical=srcinfo.get('sourceVertical') or s.get('sourceVertical')
-        if args.aspect=='9:16' and vertical:name=vertical
-        source_path=(manifest_path.parent/name).resolve()
-        if not source_path.is_file():raise FileNotFoundError(f"Shot {s.get('id',i+1)} source not found: {source_path}")
-        crop=srcinfo.get('crop') if name==srcinfo.get('src') else None
-        asset,w0,h0=materialize(source_path,public_cache,crop,(width,height),args.superres)
-        if source_type=='image' and w0 and h0:
-            need_w=width if args.aspect=='16:9' else width
-            # Flag sources too small for the frame (enlarged grid cells look soft).
-            if w0<need_w*.70 or h0<height*.70:
-                undersized.append(f"{s.get('id',i+1)} ({w0}×{h0})")
-        start,end=boundaries[i],boundaries[i+1]
-        if source_type=='video':
-            still=frame_for_video(source_path,float(srcinfo.get('from',0))+(end-start)/(fps*2))
-        else:
-            with Image.open(source_path) as im:
-                if crop:
-                    w,h=im.size;x,y,cw,ch=crop;im=im.crop((round(x*w),round(y*h),round((x+cw)*w),round((y+ch)*h)))
-                still=im.convert('RGB')
-        brightness=image_brightness(still,s.get('title_area'))
-        # Optional static analysis override can be used after art direction review.
-        contrast=scrim_opacity(brightness)
-        title=s.get('title',{})
-        if isinstance(title,str):title={'zh':title,'en':title}
-        plan.append({'id':str(s.get('id',i+1)),'from':start,'duration':end-start,'sourceType':source_type,
-          'asset':asset,'videoFrom':round(float(srcinfo.get('from',0))*fps),'titleZh':title.get('zh',''),'titleEn':title.get('en',''),
-          'motion':s.get('motion','push-in' if i%2==0 else 'drift-left'),'contrast':contrast,'outro':bool(s.get('outro',False))})
-    if undersized:
-        short=', '.join(undersized[:8]) + ('…' if len(undersized)>8 else '')
-        print(f"Warning: {len(undersized)} still source(s) are small for {args.aspect}: {short}. Generate native-ratio stills or use --superres.",file=sys.stderr)
-    return {'shots':plan,'audio':audio_rel,'width':width,'height':height,'fps':fps,'frames':total,'language':args.language,
-            'analysis':{'estimatedBpm':round(bpm,2),'beatPeriodSeconds':round(period,4),'phaseSeconds':round(phase,4),'cutFrames':boundaries}}
+def placement(sw: int, sh: int, width: int, height: int, motif: tuple[float,float,float], arc: dict | None) -> np.ndarray:
+    """3x3 matrix from source pixels to frame pixels. With an `arc` the source's own round thing is laid onto the
+    film's motif; without one the source fills the frame (it was composed on the guide)."""
+    if arc:
+        cx, by, R = motif
+        s = R / (float(arc['r']) * sw)
+        return np.array([[s, 0, cx - s * float(arc['x']) * sw], [0, s, by - s * float(arc['y']) * sh], [0, 0, 1]])
+    s = max(width / sw, height / sh)
+    return np.array([[s, 0, (width - s * sw) / 2], [0, s, (height - s * sh) / 2], [0, 0, 1]])
+
+def covers(P: np.ndarray, sw: int, sh: int, width: int, height: int) -> bool:
+    inv = np.linalg.inv(P)
+    corners = np.array([[0, 0, 1], [width, 0, 1], [0, height, 1], [width, height, 1]], dtype=float).T
+    x, y = (inv @ corners)[:2]
+    return bool(x.min() >= -.5 and y.min() >= -.5 and x.max() <= sw + .5 and y.max() <= sh + .5)
+
+def camera(frame: int, total: int, motif: tuple[float,float,float], push: float, overscan: float) -> np.ndarray:
+    """The film's one camera: a constant-speed push anchored on the motif's centre, shared by every shot."""
+    c = 1 + overscan + push * frame / max(1, total - 1)
+    cx, by, _ = motif
+    return np.array([[c, 0, cx * (1 - c)], [0, c, by * (1 - c)], [0, 0, 1]])
+
+def read_video(path: str, start_s: float, n: int) -> list[np.ndarray]:
+    import cv2
+    cap = cv2.VideoCapture(path)
+    if not cap.isOpened():
+        raise RuntimeError(f'Could not decode video source {path}')
+    cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, start_s) * 1000)
+    frames = []
+    while len(frames) < n:
+        ok, bgr = cap.read()
+        if not ok:
+            break
+        frames.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+    cap.release()
+    if not frames:
+        raise RuntimeError(f'Video source {path} has no frames after {start_s:.2f}s.')
+    while len(frames) < n:  # hold the last frame when the clip is shorter than the shot
+        frames.append(frames[-1])
+    return frames
+
+def align_to_still(frame: np.ndarray, still: np.ndarray) -> np.ndarray | None:
+    """Similarity (3x3) from a clip's first frame to the still it was made from. Video models often hand back a
+    slightly tighter or shifted shot; this puts the clip back on the still, and so on the motif."""
+    import cv2
+    def gray(a):
+        k = 960 / a.shape[1]
+        return cv2.cvtColor(cv2.resize(a, (960, round(a.shape[0] * k)), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY), k
+    g1, k1 = gray(frame); g2, k2 = gray(still)
+    orb = cv2.ORB_create(3000)
+    a, da = orb.detectAndCompute(g1, None); b, db = orb.detectAndCompute(g2, None)
+    if da is None or db is None or len(a) < 30 or len(b) < 30:
+        return None
+    m = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=True).match(da, db)
+    if len(m) < 30:
+        return None
+    p1 = np.float32([a[x.queryIdx].pt for x in m]) / k1
+    p2 = np.float32([b[x.trainIdx].pt for x in m]) / k2
+    A, inl = cv2.estimateAffinePartial2D(p1, p2, method=cv2.RANSAC, ransacReprojThreshold=4.0, maxIters=4000)
+    if A is None or int(inl.sum()) < 25:
+        return None
+    s = math.hypot(A[0, 0], A[1, 0])
+    if not .5 < s < 2.0:
+        return None
+    return np.vstack([A, [0, 0, 1]])
+
+def stabilizer(frames: list[np.ndarray], keep_out: tuple[float,float,float] | None) -> list[np.ndarray]:
+    """Per-frame 3x3 corrections that cancel a clip's camera drift and wobble (translation and scale), so the motif
+    stays put while the things in it move. Features on the motif itself are ignored: a spinning wheel or a reaching
+    hand is the action, not the camera."""
+    import cv2
+    n = len(frames)
+    eye = [np.eye(3) for _ in range(n)]
+    if n < 3:
+        return eye
+    h, w = frames[0].shape[:2]
+    k = 640 / w
+    small = [cv2.cvtColor(cv2.resize(f, (640, round(h * k)), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY) for f in frames]
+    mask = np.full(small[0].shape, 255, np.uint8)
+    if keep_out:
+        cx, cy, r = keep_out
+        cv2.circle(mask, (round(cx * k), round(cy * k)), round(r * k * 1.15), 0, -1)
+    track = [np.eye(3)]
+    for i in range(1, n):
+        prev, cur = small[i - 1], small[i]
+        pts = cv2.goodFeaturesToTrack(prev, 400, .01, 8, mask=mask)
+        step = np.eye(3)
+        if pts is not None and len(pts) >= 20:
+            nxt, st, _ = cv2.calcOpticalFlowPyrLK(prev, cur, pts, None)
+            good = st.reshape(-1) == 1
+            if good.sum() >= 20:
+                A, inl = cv2.estimateAffinePartial2D(nxt[good], pts[good], method=cv2.RANSAC, ransacReprojThreshold=2.0)
+                if A is not None and int(inl.sum()) >= 15:
+                    s = math.hypot(A[0, 0], A[1, 0])
+                    if .97 < s < 1.03:
+                        step = np.array([[s, 0, A[0, 2] / k], [0, s, A[1, 2] / k], [0, 0, 1]])
+        track.append(track[-1] @ step)   # frame i -> frame 0
+    return track
+
+def grade_luts(samples: list[np.ndarray], level: float, unify: float) -> list[np.ndarray | None]:
+    """Per-shot, per-channel tone curves (gammas, so black and white stay put) that pull each shot's brightness and
+    colour toward its neighbours'. level/unify are 0..1 shares of the way to the local average."""
+    if not samples or (level <= 0 and unify <= 0):
+        return [None] * len(samples)
+    m = np.array([s.reshape(-1, 3).mean(0) / 255 for s in samples]).clip(.02, .98)
+    lw = np.array([.2126, .7152, .0722])
+    L = m @ lw
+    n = len(m)
+    out = []
+    for i, s in enumerate(samples):
+        lo, hi = max(0, i - 2), min(n, i + 3)
+        T = m[lo:hi].mean(0); TL = float(T @ lw)
+        Ld = L[i] ** (1 - level) * TL ** level
+        chroma = (m[i] / L[i]) ** (1 - unify) * (T / TL) ** unify
+        want = np.clip(Ld * chroma, .02, .98)
+        x = s.reshape(-1, 3).astype(np.float32) / 255
+        lut = np.empty((256, 3), np.uint8)
+        for c in range(3):
+            a, b = .6, 1.6  # mean(x^g) falls as g rises: bisect for the gamma that hits the wanted mean
+            for _ in range(22):
+                g = (a + b) / 2
+                if float((x[:, c] ** g).mean()) > want[c]: a = g
+                else: b = g
+            g = float(np.clip((a + b) / 2, .7, 1.45))
+            lut[:, c] = np.clip(255 * (np.arange(256) / 255) ** g + .5, 0, 255).astype(np.uint8)
+        out.append(lut)
+    return out
+
+def apply_lut(frame: np.ndarray, lut: np.ndarray | None) -> np.ndarray:
+    if lut is None:
+        return frame
+    import cv2
+    return cv2.merge([cv2.LUT(frame[:, :, c], lut[:, c]) for c in range(3)])
+
+# ---------------------------------------------------------------- titles
 
 def locate_font(family: str, fallback: str) -> str:
     # 1) explicit override, 2) a font dropped into fonts/, 3) fontconfig, 4) common system paths.
@@ -310,144 +495,323 @@ def font_for(path: str, size: int, cjk: bool, weight: int = 500) -> ImageFont.Fr
         pass
     return font
 
-def title_overlay(shot: dict[str,Any], language: str, width: int, height: int) -> Image.Image:
-    overlay=Image.new('RGBA',(width,height),(0,0,0,0));draw=ImageDraw.Draw(overlay)
-    top=.155 if height>width else .205
-    is_final=shot['outro']; top=.185 if height>width and is_final else (.19 if is_final else top)
-    title_en=shot['titleEn'];title_zh=shot['titleZh']
-    if language=='en':primary,primary_cjk=title_en,False
-    else:primary,primary_cjk=title_zh,True
-    bilingual=language=='both'
-    secondary,secondary_cjk=(title_en,False) if language!='en' else (title_zh,True)
-    en_size=88 if height>width and is_final else (67 if height>width else (80 if is_final else 57))
-    zh_size=80 if height>width and is_final else (61 if height>width else (74 if is_final else 54))
-    primary_size=zh_size if primary_cjk else en_size
-    font_path=locate_font('Noto Serif CJK SC','/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc') if primary_cjk else locate_font('Inter','/usr/share/fonts/opentype/inter/Inter-Medium.otf')
-    primary_font=font_for(font_path,primary_size,primary_cjk)
-    y=round(top*height)
-    line_width=round(width*(.054 if height>width else .046))
-    center=width//2
-    draw.line((center-line_width//2,y-22,center+line_width//2,y-22),fill=(255,196,119,230),width=2)
-    draw.ellipse((center-3,y-25,center+3,y-19),fill=(255,196,119,235))
-    draw.text((center,y),primary,font=primary_font,fill=(241,246,250,255),anchor='mt',
-              stroke_width=2,stroke_fill=(3,8,17,220))
-    if bilingual:
-        secondary_size=zh_size if secondary_cjk else en_size
-        second_path=locate_font('Noto Serif CJK SC','/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc') if secondary_cjk else locate_font('Inter','/usr/share/fonts/opentype/inter/Inter-Medium.otf')
-        second_font=font_for(second_path,secondary_size,secondary_cjk)
-        bbox=draw.textbbox((center,y),primary,font=primary_font,anchor='mt',stroke_width=2)
-        sy=bbox[3]+(14 if height>width else 10)
-        draw.text((center,sy),secondary,font=second_font,fill=(212,226,237,255),anchor='mt',
-                  stroke_width=2,stroke_fill=(3,8,17,230))
-    return overlay
+def title_overlay(shot: dict[str,Any], language: str, width: int, height: int) -> Image.Image | None:
+    """Title block above the motif: a small amber rule, the main line, and in `both` a small English line under the
+    Chinese. Drawn at 2x with letter spacing and a soft shadow (no hard outline), then downsampled."""
+    zh,en=shot['titleZh'],shot['titleEn']
+    if not (zh or en):
+        return None
+    portrait=height>width;final=shot['outro'];k=2
+    top=(.185 if final else .155) if portrait else (.19 if final else .205)
+    if language=='en':lines=[(en or zh,not en,'main')]
+    elif language=='zh':lines=[(zh or en,bool(zh),'main')]
+    else:lines=[(zh or en,bool(zh),'main')]+([(en,False,'sub')] if zh and en else [])
+    size={('main',True):(88 if final else 72),('main',False):(93 if final else 69),('sub',False):(43 if final else 38),('sub',True):38}
+    if portrait:size={key:round(v*.9) for key,v in size.items()}
+    cjk_path=locate_font('Noto Serif CJK SC','/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc')
+    latin_path=locate_font('Inter','/usr/share/fonts/opentype/inter/Inter-Medium.otf')
+    canvas=Image.new('RGBA',(width*k,height*k),(0,0,0,0));d=ImageDraw.Draw(canvas)
+    cx=width*k/2;y=top*height*k
+    rule=(250,207,143,235);half=(110 if final else 86)*k/2
+    d.line((cx-half,y-30*k,cx-15,y-30*k),fill=rule,width=2*k);d.line((cx+15,y-30*k,cx+half,y-30*k),fill=rule,width=2*k)
+    d.ellipse((cx-3.5*k,y-33.5*k,cx+3.5*k,y-26.5*k),fill=rule)
+    for text,cjk,role in lines:
+        font=font_for(cjk_path if cjk else latin_path,size[(role,cjk)]*k,cjk,weight=600 if cjk else 500)
+        track=(5 if cjk else 1.2)*k*(1.3 if final else 1)
+        adv=[font.getlength(ch) for ch in text];w=sum(adv)+track*(len(text)-1);x=cx-w/2
+        asc=font.getbbox(text,anchor='ls')[1]
+        base=y-asc
+        colour=(255,249,233,255) if role=='main' else (255,241,214,245)
+        for ch,a in zip(text,adv):
+            d.text((x,base),ch,font=font,fill=colour,anchor='ls');x+=a+track
+        y=base+font.getbbox(text,anchor='ls')[3]+(14 if role=='main' else 8)*k
+    alpha=canvas.getchannel('A')
+    shadow=Image.new('RGBA',canvas.size,(4,7,12,0));shadow.putalpha(alpha.filter(ImageFilter.GaussianBlur(9*k)).point(lambda v:round(v*.75)))
+    out=Image.new('RGBA',canvas.size,(0,0,0,0));out.alpha_composite(shadow,(0,3*k));out.alpha_composite(canvas)
+    return out.resize((width,height),Image.Resampling.LANCZOS)
 
-def cover_frame(source: Image.Image, width: int, height: int, zoom: float, pan_x: float) -> np.ndarray:
-    source=source.convert('RGB')
-    sw,sh=source.size
-    scale=max(width/sw,height/sh)*zoom
-    rw,rh=max(width,round(sw*scale)),max(height,round(sh*scale))
-    resized=source.resize((rw,rh),Image.Resampling.LANCZOS)
-    max_x,max_y=rw-width,rh-height
-    cx=max(0,min(max_x,round(max_x*.5+pan_x*max_x)))
-    cy=max(0,min(max_y,round(max_y*.5)))
-    return np.asarray(resized.crop((cx,cy,cx+width,cy+height)),dtype=np.float32)
+# ---------------------------------------------------------------- plan
 
-def render_mp4(plan: dict[str,Any], output: Path, crf: int=18) -> None:
+def render_plan(manifest_path: Path,args: argparse.Namespace) -> dict[str,Any]:
+    data=json.loads(manifest_path.read_text(encoding='utf-8'))
+    shots=data.get('shots',[])
+    if len(shots)<2: raise ValueError('The shot list needs at least two shots.')
+    if len(shots)>120: raise ValueError('Maximum 120 shots per film.')
+    audio_src=(manifest_path.parent/data['music']).resolve()
+    if not audio_src.is_file(): raise FileNotFoundError(f'Music not found: {audio_src}')
+    audio=decoded_audio(audio_src)
+    env,delt,period,phase,bpm=onset_curve(audio)
+    duration=float(getattr(args,'duration',None) or data.get('durationSeconds',20))
+    if not 20<=duration<=30: raise ValueError('Film duration must be between 20 and 30 seconds.')
+    fps=getattr(args,'fps',0) or int(data.get('fps',FPS_DEFAULT));total=round(duration*fps)
+    aspect=getattr(args,'aspect','16:9')
+    width,height=(1920,1080) if aspect=='16:9' else (1080,1920)
+    motif=geometry(width,height,data.get('motif') or 'medium')  # one size per film: docs/STYLE.md section 2
+    cam=data.get('camera') or {}
+    push=float(cam.get('push',.04));overscan=float(cam.get('overscan',.02))
+    grade=data.get('grade') or {}
+    level=float(grade.get('level',.6));unify=float(grade.get('unify',.3))
+    # "hit": seconds pins the final card; false turns it off; absent finds the score's drop.
+    hit_spec=data.get('hit',True)
+    if hit_spec is False:hit=None
+    elif isinstance(hit_spec,(int,float)) and not isinstance(hit_spec,bool):hit=int(round(float(hit_spec)*fps))
+    else:hit=find_hit(audio,env,delt,total,fps)
+    explicit=data.get('cutFrames')
+    boundaries=plan_cuts(len(shots),total,fps,env,delt,period,phase,hit=hit,beats=[s.get('beats') for s in shots],explicit=explicit)
+    plan=[];undersized=[];soft=[]
+    for i,s in enumerate(shots):
+        srcinfo=s.get('source',{})
+        if isinstance(srcinfo,str):srcinfo={'type':'image','src':srcinfo}
+        name=srcinfo.get('src') or srcinfo.get('source')
+        vertical=srcinfo.get('sourceVertical') or s.get('sourceVertical')
+        if aspect=='9:16' and vertical:name=vertical
+        source_path=(manifest_path.parent/name).resolve()
+        if not source_path.is_file():raise FileNotFoundError(f"Shot {s.get('id',i+1)} source not found: {source_path}")
+        source_type=srcinfo.get('type') or ('image' if source_path.suffix.lower() in IMAGE_EXT else 'video')
+        crop=srcinfo.get('crop') if name==srcinfo.get('src') else None
+        asset,w0,h0=materialize(source_path,CACHE,crop,(width,height),getattr(args,'superres',None))
+        arc=srcinfo.get('arc') or s.get('arc')
+        still=s.get('still') if source_type=='video' else None
+        if still and not (manifest_path.parent/still).is_file():still=None
+        start,end=boundaries[i],boundaries[i+1]
+        title=s.get('title',{})
+        if isinstance(title,str):title={'zh':title,'en':title}
+        if source_type=='image' and w0 and h0:
+            if not arc and (w0<width*.70 or h0<height*.70):undersized.append(f"{s.get('id',i+1)} ({w0}×{h0})")
+            if arc:
+                scale=motif[2]/(float(arc['r'])*w0)*(1+overscan+push)
+                if scale>1.6:soft.append(f"{s.get('id',i+1)} (×{scale:.1f})")
+        plan.append({'id':str(s.get('id',i+1)),'from':start,'duration':end-start,'sourceType':source_type,
+          'asset':asset,'videoFrom':float(srcinfo.get('from',0)),'still':str((manifest_path.parent/still).resolve()) if still else None,
+          'arc':arc,'stabilize':srcinfo.get('stabilize',True),'titleZh':title.get('zh',''),'titleEn':title.get('en',''),
+          'titleArea':s.get('title_area'),'outro':bool(s.get('outro',False))})
+    if undersized:
+        short=', '.join(undersized[:8]) + ('…' if len(undersized)>8 else '')
+        print(f"Warning: {len(undersized)} still source(s) are small for {aspect}: {short}. Generate native-ratio stills or use --superres.",file=sys.stderr)
+    if soft:
+        print(f"Warning: {len(soft)} found picture(s) are enlarged a lot to meet the motif and may look soft: {', '.join(soft[:8])}.",file=sys.stderr)
+    on=beat_grid(total,fps,env,delt,period,phase)[0]
+    off=[c for c in boundaries[1:-1] if c!=hit and not np.any(np.abs(on-c)<=0)]
+    return {'shots':plan,'audio':str(audio_src),'width':width,'height':height,'fps':fps,'frames':total,
+            'motif':motif,'camera':{'push':push,'overscan':overscan},'grade':{'level':level,'unify':unify},
+            'analysis':{'estimatedBpm':round(bpm,2),'beatPeriodSeconds':round(period,4),'phaseSeconds':round(phase,4),
+                        'hitFrame':hit,'cutFrames':boundaries,'cutsOffGrid':len(off),
+                        'motif':{'cx':round(motif[0],1),'baseline':round(motif[1],1),'radius':round(motif[2],1)}}}
+
+# ---------------------------------------------------------------- render
+
+def prepare_shot(shot: dict[str,Any], plan: dict[str,Any]) -> dict[str,Any]:
+    """Source pixels, the matrix that puts them on the motif, and stabilisation for clips."""
+    import cv2
+    W,H=plan['width'],plan['height'];motif=plan['motif']
+    n=shot['duration']
+    if shot['sourceType']=='image':
+        with Image.open(shot['asset']) as im:src=np.asarray(im.convert('RGB'))
+        frames=[src];P=placement(src.shape[1],src.shape[0],W,H,motif,shot['arc'])
+        # Pre-shrink big stills once (area filter) so the per-frame warp never minifies: no shimmer on fine texture.
+        s=P[0,0]*(1+plan['camera']['overscan'])
+        if s<.98:
+            src=cv2.resize(src,(round(src.shape[1]*s),round(src.shape[0]*s)),interpolation=cv2.INTER_AREA)
+            P=P@np.diag([1/s,1/s,1]);frames=[src]
+        stab=[np.eye(3)]
+    else:
+        frames=read_video(shot['asset'],shot['videoFrom'],n)
+        fh,fw=frames[0].shape[:2]
+        if shot['arc']:
+            P=placement(fw,fh,W,H,motif,shot['arc'])
+        elif shot['still']:
+            with Image.open(shot['still']) as im:st=np.asarray(im.convert('RGB'))
+            A=align_to_still(frames[0],st)
+            P=placement(st.shape[1],st.shape[0],W,H,motif,None)@A if A is not None else placement(fw,fh,W,H,motif,None)
+            if A is None:print(f"Note: shot {shot['id']}: clip could not be matched to its still; framed as delivered.",file=sys.stderr)
+        else:
+            P=placement(fw,fh,W,H,motif,None)
+        stab=[np.eye(3)]*n
+        if shot['stabilize']:
+            inv=np.linalg.inv(P);cx,by,R=motif
+            c=inv@np.array([cx,by,1.0]);keep=(c[0],c[1],R/P[0,0])
+            stab=stabilizer(frames,keep)
+    fh,fw=frames[0].shape[:2]
+    fill=None
+    C0=camera(shot['from'],plan['frames'],motif,plan['camera']['push'],plan['camera']['overscan'])
+    worst=max((S for S in stab[::max(1,len(stab)//8)]),key=lambda S:abs(S[0,2])+abs(S[1,2]),default=np.eye(3))
+    if not (covers(C0@P,fw,fh,W,H) and covers(C0@P@worst,fw,fh,W,H)):
+        if shot['sourceType']=='video' and shot['still'] and not shot['arc']:
+            # The clip was made from the still: where the clip falls short, the still itself shows (seamless).
+            with Image.open(shot['still']) as im:st=np.asarray(im.convert('RGB'))
+            Pu=placement(st.shape[1],st.shape[0],W,H,motif,None);s=Pu[0,0]*(1+plan['camera']['overscan'])
+            if s<.98:st=cv2.resize(st,(round(st.shape[1]*s),round(st.shape[0]*s)),interpolation=cv2.INTER_AREA);Pu=Pu@np.diag([1/s,1/s,1])
+            # Video models drift in exposure: match the clip's tone to the still under it, so no edge shows.
+            U=cv2.warpAffine(st,(C0@Pu)[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REFLECT_101)
+            V=cv2.warpAffine(frames[0],(C0@P)[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_CONSTANT)
+            inside=cv2.erode(cv2.warpAffine(np.full((fh,fw),255,np.uint8),(C0@P)[:2],(W,H)),np.ones((31,31),np.uint8))>0
+            if inside.sum()>1000:
+                lut=np.empty((256,3),np.uint8)
+                for c in range(3):
+                    u,v=U[...,c][inside].astype(np.float32),V[...,c][inside].astype(np.float32)
+                    gain=float(np.clip(u.std()/max(v.std(),1e-3),.8,1.25));off=float(u.mean()-gain*v.mean())
+                    lut[:,c]=np.clip(np.arange(256)*gain+off+.5,0,255).astype(np.uint8)
+                frames=[apply_lut(f,lut) for f in frames]
+            fill=('still',st,Pu)
+        else:
+            # A found picture smaller than the frame after alignment: a soft, darkened copy of itself fills the edges.
+            Pc=placement(fw,fh,W,H,motif,None)
+            bg=cv2.warpAffine(frames[0],Pc[:2],(W,H),flags=cv2.INTER_AREA)
+            fill=('flat',(cv2.GaussianBlur(bg,(0,0),W/40)*.55).astype(np.uint8),None)
+    if fill is not None and fill[0]=='flat':
+        print(f"Warning: shot {shot['id']}: the found picture does not fill the frame once its circle is on the motif; "
+              "the edges are a soft copy. Use a wider photo or extend it (canvas expand), then fit again.",file=sys.stderr)
+    return {'frames':frames,'P':P,'stab':stab,'fill':fill}
+
+def frame_at(prep: dict[str,Any], local: int, global_frame: int, plan: dict[str,Any]) -> np.ndarray:
+    import cv2
+    W,H=plan['width'],plan['height']
+    src=prep['frames'][min(local,len(prep['frames'])-1)]
+    S=prep['stab'][min(local,len(prep['stab'])-1)]
+    M=camera(global_frame,plan['frames'],plan['motif'],plan['camera']['push'],plan['camera']['overscan'])@prep['P']@S
+    if prep['fill'] is None:
+        return cv2.warpAffine(src,M[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REFLECT_101)
+    kind,under,Pu=prep['fill']
+    if kind=='still':
+        C=camera(global_frame,plan['frames'],plan['motif'],plan['camera']['push'],plan['camera']['overscan'])
+        under=cv2.warpAffine(under,(C@Pu)[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_REFLECT_101)
+    out=cv2.warpAffine(src,M[:2],(W,H),flags=cv2.INTER_CUBIC,borderMode=cv2.BORDER_CONSTANT)
+    mask=cv2.warpAffine(np.full(src.shape[:2],255,np.uint8),M[:2],(W,H),flags=cv2.INTER_LINEAR,borderMode=cv2.BORDER_CONSTANT)
+    if kind=='still':  # a wide, soft hand-over from clip to still
+        e=round(W/24);m=cv2.GaussianBlur(cv2.erode(mask,np.ones((2*e+1,2*e+1),np.uint8)),(0,0),W/48)
+    else:
+        m=cv2.GaussianBlur(cv2.erode(mask,np.ones((9,9),np.uint8)),(0,0),6.0)
+    m=m.astype(np.float32)[...,None]/255
+    m=np.clip((m-.02)/.98,0,1)
+    return (out*m+under*(1-m)+.5).astype(np.uint8)
+
+def output_paths(base: Path, languages: list[str]) -> dict[str,Path]:
+    if len(languages)==1:return {languages[0]:base}
+    return {lang:base.with_name(f'{base.stem}-{lang}{base.suffix}') for lang in languages}
+
+def render_mp4(plan: dict[str,Any], output: Path | dict[str,Path], crf: int=18, poster: Path | None=None) -> dict[str,Any]:
     try:import cv2
     except ImportError as exc:raise RuntimeError('Install project requirements with: python3 -m pip install -r requirements.txt') from exc
     width,height,fps=plan['width'],plan['height'],plan['fps']
     total=plan['frames'];duration=total/fps
-    cmd=['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{width}x{height}','-r',str(fps),'-i','pipe:0',
-         '-i',plan['audio'],'-map','0:v:0','-map','1:a:0','-frames:v',str(total),'-t',f'{duration:.6f}',
-         '-c:v','libx264','-preset','medium','-crf',str(crf),'-pix_fmt','yuv420p','-c:a','aac','-b:a','192k',
-         '-movflags','+faststart',str(output)]
-    encoder=subprocess.Popen(cmd,stdin=subprocess.PIPE)
-    assert encoder.stdin is not None
-    # Vignette is a fixed optical falloff. Bright-title scrim is independently
-    # calibrated per shot below from its sampled luminance.
+    outputs=output if isinstance(output,dict) else {plan['language']:output}
+    encoders={}
+    for lang,path in outputs.items():
+        cmd=['ffmpeg','-y','-v','error','-f','rawvideo','-pix_fmt','rgb24','-s',f'{width}x{height}','-r',str(fps),'-i','pipe:0',
+             '-i',plan['audio'],'-map','0:v:0','-map','1:a:0','-frames:v',str(total),'-t',f'{duration:.6f}',
+             '-c:v','libx264','-preset','medium','-crf',str(crf),'-pix_fmt','yuv420p',
+             '-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',
+             '-c:a','aac','-b:a','192k','-movflags','+faststart',str(path)]
+        encoders[lang]=(subprocess.Popen(cmd,stdin=subprocess.PIPE),cmd)
     yy,xx=np.mgrid[0:height,0:width].astype(np.float32)
     radius=np.sqrt(((xx-width/2)/(width*.72))**2+((yy-height/2)/(height*.78))**2)
-    vignette=np.clip(1-.22*np.clip((radius-.42)/.75,0,1)**2, .76,1)[...,None]
-    scene_start=0
+    vignette=np.clip(1-.22*np.clip((radius-.42)/.75,0,1)**2, .76,1)
+    y=np.arange(height,dtype=np.float32)/height
+    a,b=(.20,.50) if height>width else (.24,.60)
+    ramp=np.clip((y-a)/(b-a),0,1);fade=1-ramp*ramp*(3-2*ramp)
+    del yy,xx,radius
+    # Grade: sample every shot once (middle frame, after placement) and level each toward its neighbours.
+    samples=[]
+    for shot in plan['shots']:
+        prep=prepare_shot(shot,plan)
+        mid=shot['duration']//2
+        f=frame_at(prep,mid,shot['from']+mid,plan)
+        samples.append(cv2.resize(f,(320,round(320*height/width)),interpolation=cv2.INTER_AREA))
+        del prep
+    luts=grade_luts(samples,plan['grade']['level'],plan['grade']['unify'])
+    first={}  # a bookend (the final card reusing the opener) keeps the opener's grade exactly
+    for k,shot in enumerate(plan['shots']):
+        key=(shot['asset'],shot['videoFrom'])
+        if key in first:luts[k]=luts[first[key]]
+        else:first[key]=k
+    steps_before=[];steps_after=[];prev=None;prev_after=None
+    lw=np.array([.2126,.7152,.0722])
+    for s,l in zip(samples,luts):
+        m0=float(s.reshape(-1,3).mean(0)@lw);m1=float(apply_lut(s,l).reshape(-1,3).mean(0)@lw)
+        if prev is not None:steps_before.append(abs(m0-prev));steps_after.append(abs(m1-prev_after))
+        prev,prev_after=m0,m1
+    poster_frame=None
     try:
-        for shot in plan['shots']:
-            still=shot['sourceType']=='image'
-            if still:
-                base=Image.open(shot['asset']).convert('RGB')
-                capture=None;last_video_frame=None
-            else:
-                base=None;capture=cv2.VideoCapture(shot['asset'])
-                if not capture.isOpened():raise RuntimeError(f"Could not decode video source {shot['asset']}")
-                capture.set(cv2.CAP_PROP_POS_MSEC,shot['videoFrom']/fps*1000)
-                last_video_frame=None
-            overlay=np.asarray(title_overlay(shot,plan['language'],width,height),dtype=np.float32)
-            title_rgb=overlay[:,:,:3];title_alpha=overlay[:,:,3:4]/255
-            scrim=np.clip(shot['contrast'],.18,.86)
-            y=np.arange(height,dtype=np.float32)/height
-            # Smoothstep falloff: full backing behind the title, no visible edge on flat colour fields.
-            a,b=(.20,.50) if height>width else (.24,.60)
-            ramp=np.clip((y-a)/(b-a),0,1);fade=1-ramp*ramp*(3-2*ramp)
-            alpha=(scrim*fade)[:,None,None]
+        for k,shot in enumerate(plan['shots']):
+            prep=prepare_shot(shot,plan)
+            scrim=scrim_opacity(image_brightness(Image.fromarray(apply_lut(samples[k],luts[k])),shot['titleArea']))
+            overlays={}
+            for lang in outputs:
+                ov=title_overlay(shot,lang,width,height)
+                if ov is None:overlays[lang]=None;continue
+                arr=np.asarray(ov,dtype=np.float32);ys,xs=np.nonzero(arr[:,:,3])
+                y0,y1,x0,x1=ys.min(),ys.max()+1,xs.min(),xs.max()+1
+                overlays[lang]=(slice(y0,y1),slice(x0,x1),arr[y0:y1,x0:x1,:3],arr[y0:y1,x0:x1,3:4]/255)
+            has_title=any(v is not None for v in overlays.values())
+            mult=(vignette*(1-(scrim*fade)[:,None]*(1 if has_title else 0)))[...,None].astype(np.float32)
             for local in range(shot['duration']):
-                progress=local/max(1,shot['duration']-1)
-                if shot['motion']=='drift-left':direction=-1
-                elif shot['motion']=='drift-right':direction=1
-                else:direction=-.35 if int(shot['id'])%2 else .35
-                if still:
-                    zoom=(1.035+(.095 if height>width else .072)*progress) if height>width else 1.018+.072*progress
-                    pan=direction*(progress-.5)*.12
-                    frame=cover_frame(base,width,height,zoom,pan)
-                else:
-                    ok,bgr=capture.read()
-                    if ok:
-                        last_video_frame=cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)
-                    elif last_video_frame is None:
-                        raise RuntimeError(f"Video source ended before shot {shot['id']}.")
-                    frame=cover_frame(Image.fromarray(last_video_frame),width,height,1.012+.012*progress,direction*(progress-.5)*.10)
-                frame*=vignette
-                frame*=1-alpha
-                frame=frame*(1-title_alpha)+title_rgb*title_alpha
-                encoder.stdin.write(np.clip(frame,0,255).astype(np.uint8)[:,:,::-1].tobytes())
-            if capture is not None:capture.release()
-            if base is not None:base.close()
-            scene_start+=shot['duration']
-            print(f"Rendered shot {shot['id']} ({scene_start}/{total} frames)",flush=True)
-        encoder.stdin.close()
-        code=encoder.wait()
-        if code:raise subprocess.CalledProcessError(code,cmd)
+                g=shot['from']+local
+                base=apply_lut(frame_at(prep,local,g,plan),luts[k]).astype(np.float32)*mult
+                for lang,(enc,_) in encoders.items():
+                    o=overlays[lang]
+                    if o is None:pic=base
+                    else:
+                        pic=base.copy();sy,sx,rgb,al=o
+                        pic[sy,sx]=pic[sy,sx]*(1-al)+rgb*al
+                    out=np.clip(pic+.5,0,255).astype(np.uint8)
+                    enc.stdin.write(out.tobytes())
+                    if poster and poster_frame is None and shot['outro'] and local>=shot['duration']//2:poster_frame=out
+            del prep
+            print(f"Rendered shot {shot['id']} ({shot['from']+shot['duration']}/{total} frames)",flush=True)
+        for enc,cmd in encoders.values():
+            enc.stdin.close()
+            code=enc.wait()
+            if code:raise subprocess.CalledProcessError(code,cmd)
     except BaseException:
-        try:encoder.stdin.close()
-        except Exception:pass
-        encoder.kill();encoder.wait()
+        for enc,_ in encoders.values():
+            try:enc.stdin.close()
+            except Exception:pass
+            enc.kill();enc.wait()
         raise
+    if poster and poster_frame is not None:
+        Image.fromarray(poster_frame).save(poster,quality=95)
+    return {'lumaStepAtCuts':{'before':{'mean':round(float(np.mean(steps_before)),1) if steps_before else 0,'max':round(float(np.max(steps_before)),1) if steps_before else 0},
+                              'after':{'mean':round(float(np.mean(steps_after)),1) if steps_after else 0,'max':round(float(np.max(steps_after)),1) if steps_after else 0}}}
 
 def main() -> int:
-    p=argparse.ArgumentParser(description='Beat-sync, animate and render an arc-motif film.')
+    p=argparse.ArgumentParser(description='Beat-lock, grade and render an arc-motif film.')
     p.add_argument('--shots',default=str(ROOT/'examples'/'demo'/'shots.json'),help='Path to a shot-list JSON file (default: the code-generated demo; run scripts/make_demo.py first).')
     p.add_argument('--aspect',choices=['16:9','9:16'],default='16:9')
-    p.add_argument('--language',choices=['zh','en','both'],default='zh')
+    p.add_argument('--language',default='zh',help='zh, en or both; several at once as a list, e.g. both,en (one MP4 each).')
     p.add_argument('--duration',type=float,help='20–30 seconds; defaults to the manifest.')
     p.add_argument('--fps',type=int,default=0)
-    p.add_argument('--out',help='Output MP4 path.')
+    p.add_argument('--out',help='Output MP4 path (with several languages, -<language> is added before .mp4).')
+    p.add_argument('--poster',help='Also save a JPEG of the final card.')
     p.add_argument('--superres',help='Optional realesrgan-ncnn-vulkan executable; crops contact sheets before upscaling.')
     p.add_argument('--crf',type=int,default=18,help='H.264 CRF; lower is larger/higher quality (default 18).')
     p.add_argument('--dry-run',action='store_true',help='Analyze beats and validate all sources without rendering.')
     args=p.parse_args()
+    languages=[x.strip() for x in args.language.split(',') if x.strip()]
+    if not languages or any(x not in ('zh','en','both') for x in languages):
+        p.error('--language takes zh, en, both, or a comma list of them')
     manifest=Path(args.shots).expanduser().resolve()
     try:
-        plan=render_plan(manifest,args)
-        CACHE.mkdir(parents=True,exist_ok=True)
-        plan_path=CACHE/'render-plan.json';plan_path.write_text(json.dumps(plan,ensure_ascii=False,indent=2),encoding='utf-8')
-        analysis_path=manifest.parent/'timing.json';analysis_path.write_text(json.dumps(plan['analysis'],indent=2),encoding='utf-8')
-        print(f"Audio grid ≈ {plan['analysis']['estimatedBpm']:.1f} BPM; {len(plan['analysis']['cutFrames'])-2} beat-aware cuts; {plan['frames']/plan['fps']:.2f}s; {args.aspect}; {args.language}.")
-        if args.dry_run:return 0
-        default_out=manifest.parent/'outputs'/f"{manifest.parent.name}-{args.language}-{args.aspect.replace(':','x')}.mp4"
-        output=Path(args.out).expanduser().resolve() if args.out else default_out.resolve()
-        output.parent.mkdir(parents=True,exist_ok=True)
-        print('Rendering:',output)
-        render_mp4(plan,output,args.crf)
+        plan=render_plan(manifest,args);plan['language']=languages[0]
+        a=plan['analysis']
+        print(f"Audio grid ≈ {a['estimatedBpm']:.1f} BPM; {len(a['cutFrames'])-2} cuts, {a['cutsOffGrid']} off the beat grid; "
+              f"hit at frame {a['hitFrame']}; {plan['frames']/plan['fps']:.2f}s; {args.aspect}; {', '.join(languages)}.")
+        timing=manifest.parent/'timing.json'
+        if args.dry_run:
+            timing.write_text(json.dumps(a,indent=2),encoding='utf-8');return 0
+        if args.out:
+            outputs=output_paths(Path(args.out).expanduser().resolve(),languages)
+        else:
+            stem=f"{manifest.parent.name}-{args.aspect.replace(':','x')}"
+            outputs={lang:(manifest.parent/'outputs'/f'{stem}-{lang}.mp4').resolve() for lang in languages}
+        for path in outputs.values():path.parent.mkdir(parents=True,exist_ok=True)
+        print('Rendering:',', '.join(str(x) for x in outputs.values()))
+        stats=render_mp4(plan,outputs,args.crf,Path(args.poster).expanduser().resolve() if args.poster else None)
+        a.update(stats)
+        timing.write_text(json.dumps(a,indent=2),encoding='utf-8')
+        print(f"Brightness step at cuts: mean {stats['lumaStepAtCuts']['before']['mean']} → {stats['lumaStepAtCuts']['after']['mean']}, "
+              f"max {stats['lumaStepAtCuts']['before']['max']} → {stats['lumaStepAtCuts']['after']['max']} (0–255).")
         return 0
-    except (ValueError,FileNotFoundError,subprocess.CalledProcessError,KeyError) as e:
+    except (ValueError,FileNotFoundError,subprocess.CalledProcessError,KeyError,RuntimeError) as e:
         print(f'arc-film: {e}',file=sys.stderr)
         if isinstance(e,FileNotFoundError) and manifest.parent==(ROOT/'examples'/'demo').resolve():
             print('arc-film: the demo frames and score are generated locally; run  python3 scripts/make_demo.py  first.',file=sys.stderr)

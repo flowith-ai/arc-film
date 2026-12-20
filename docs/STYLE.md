@@ -8,64 +8,93 @@ A film is 20–30 seconds at 30 fps with **30–45 shots**. Shot length follows 
 
 | Part | Shots | Length per shot |
 | --- | --- | --- |
-| Opener: name card | 1 | 1.2–1.6 s |
-| Build | first ~4 s | ~1 s |
-| Body | middle | ~0.5 s, one per beat |
-| Rush | to ~85 % of the film | 0.17–0.35 s (5–10 frames), extra cuts between beats |
-| Bridge: 「这就是 / THIS IS」 | 1 | 1–1.8 s |
-| Final: name card | 1 | 2–2.8 s, same image as the opener (bookend) |
+| Opener: name card | 1 | 1.2–1.8 s |
+| Build | first third | 2 beats (~1 s) |
+| Body | middle | 1 beat (~0.5 s) |
+| Rush | just before the bridge | half a beat (7–8 frames) |
+| Bridge: 「这就是 / THIS IS」 | 1 | 1–1.8 s, in the score's breath |
+| Final: name card | 1 | 2–2.8 s, from the score's hit; same image as the opener (bookend) |
 
-`render.py` builds this curve on its own. It spreads cut targets from 1.25 down to 0.40 relative length, holds the opener (1.62) and the last two cards (1.48, 2.8). Then it snaps every cut to the strongest accent of the score within ±0.18 s and never cuts shorter than 5 frames. You choose the shot count and order; the renderer does the timing.
+`render.py` builds this curve on its own:
+
+- **Every cut sits on the beat grid**: on the beat, or on the half-beat in the rush. Among nearby grid points it prefers the score's strongest accents, so cuts land on the downbeats you hear.
+- **The final card starts on the score's hit**: the first strong step up in loudness after the breath, 1.4–3.6 s before the end. The bridge sits in the breath before it.
+- The tempo is fitted to the onsets across the whole score, so the grid does not drift.
+
+You choose the shot count and order. To fix one shot's length, give it `"beats": 2`. To pin the hit, set `"hit": 27.6` (seconds), or `"hit": false` for a score without one. Hand-written `cutFrames` are snapped to the nearest grid point.
 
 ## 2. The motif
 
 - **One recurring shape per film**: arc, dome, ring, bowl, wheel, rim, arch, lens or loop. It comes from the subject's real objects (a cup rim, a lens barrel, a dome, a round table, a full moon). Never bend a real object into a fake curve.
-- **Same place, same size, every shot.** Centre it horizontally, with its base on a line about **86 %** down the frame (80 % in 9:16). Make it about **47 %** of the frame width (72 % in 9:16). In image prompts, say "one [object] centred low in frame, its curve filling the lower middle".
+- **One size per film, chosen from the subject.** Once chosen, it is the same place and the same size in every shot.
+
+| Size | 16:9: radius / baseline | Use it when the round thing is |
+| --- | --- | --- |
+| `full` | 50 % of width / bottom edge | the whole world of the shot: a horizon, a dome, a stadium, a sunrise, a planet |
+| `large` | 36 % / 94 % | big and near: a wheel, a round table, a drum, a well, an arch |
+| `medium` (default) | 23.5 % / 86 % | held in two hands or on a table: a cup, a bowl, a clock, a ball |
+| `small` | 15 % / 80 % | small in a wide frame: a coin, an egg, a button, a ring, with the place around it |
+
+In 9:16 the same names are `full` 50 % / 78 %, `large` 42 % / 80 %, `medium` 36 % / 80 % and `small` 24 % / 74 %. For something between them, give exact numbers, for example `"motif": {"radius": 0.30, "baseline": 0.88}`.
+
+Write the size into `shots.json` as `"motif": {"size": "large"}`. Make the guide and the check sheet with the same value: `arc_guide.py guide --size large`.
+
 - **Match the silhouette shot to shot**, so a hard cut reads as one object turning into the next.
 - Pick landmarks, products and scenes because they already have the shape.
 
-`scripts/arc_guide.py guide` draws this geometry as a layout guide to give the image model as its first reference; `scripts/make_demo.py` draws the same geometry.
+## 3. Real and generated pictures
 
-## 3. Colour
+A film is stronger when real things look real. Mix the two:
+
+- **Found pictures** for things that exist and can be photographed: landmarks, trains, bicycles, the moon, fireworks, period objects, archive scenes. Use the requester's own photos first, then sources whose licence allows reuse (public domain, CC0, CC BY, CC BY-SA, NASA and other government works, stock licences). Record each source, author and licence in the project's private notes, not in the film.
+- **Generated stills** for the intimate, the impossible and the specific: a baby's hand on a red egg, a family's own story, a product that does not exist yet.
+- A found picture is lined up by its own circle. `arc_guide.py fit photo.jpg` proposes where the round thing is, as `"arc": {"x": …, "y": …, "r": …}` in the shot's source. The renderer then scales and moves the photo so that circle lands exactly on the film's motif. `fit` also says whether the photo fills the frame once aligned: pick photos where it does. A close crop of a big round thing will not fill a wide frame.
+- Real and generated shots must share the look. The renderer levels brightness and colour between neighbours, but choose found photos with soft, even light and the same camera height as the generated ones.
+
+## 4. Colour
 
 - Put one flat or softly graded **colour field** behind the motif in each shot.
-- **Alternate cool and warm** from shot to shot.
+- **Let colour walk, not flip.** Run warm for a few shots, then turn cool, then come back. A red/blue flip on every cut strobes once the cuts are half a second long.
+- Keep neighbouring shots close in brightness. A white page next to a night sky flashes. `render.py` levels each shot toward its neighbours (`"grade": {"level": 0.6, "unify": 0.3}` by default; 0 turns it off). It cannot save a black frame between two white ones, so plan the order.
 - Take accent colours from the subject's own materials.
 - Keep lighting direction, grain, contrast and camera distance the same across the film. Only the subject changes.
 
-## 4. Type
+## 5. Type
 
 - The title stays at **one fixed spot**: top centre, its first line about **20 %** down the frame (15.5 % in 9:16). Titles never move; the pictures change under them.
-- Set Chinese in a serif (Noto Serif CJK, Songti) with the English line below in a clean sans. English is **at least 30 px** at 1080p. Write two-part titles as `A · B`.
-- A short rule and dot sit above the title. The opener and the final card are set larger.
+- In `both`, the Chinese title leads in a serif (Noto Serif CJK, Songti) and the English sits below it, smaller, in a clean sans. English is **at least 30 px** at 1080p. Write two-part titles as `A · B`.
+- A short rule and dot sit above the title. The opener and the final card are set larger. Letters are slightly spaced and carry a soft shadow, not an outline.
 - `render.py` reads the brightness of the title zone and darkens it with a smooth gradient, so bright skies or white products stay readable without a visible band.
+- A shot with an empty title has no title and no darkening.
 
-## 5. Motion
+## 6. Motion
 
-- **Every still moves.** `render.py` adds a 2–9 % eased push and a slight lateral drift.
-- Give **4–5 shots real physical action**: pour, steam, rotate, open, fly, skate. Use one action per generated clip, with a clear start and end.
+- **One camera for the whole film.** Every shot sits under the same very slow push (4 % over the film), anchored on the motif, so the arc never jumps, pumps or slides at a cut. Shots do not get their own zooms or pans: a fresh zoom on every half-second shot is what makes a fast cut feel shaky.
+- The life comes from **4–5 shots with real physical action**: pour, steam, rotate, open, fly. Use one action per generated clip, with a clear start and end, and a camera that stays put.
+- The renderer puts each clip back on the still it was made from (video models often return a slightly tighter shot) and steadies its camera while leaving the action alone. Where a clip falls short of the frame, the still shows through, matched in tone.
 - Use hard cuts only. No transitions, no zoom on the title, no shaky-cam.
 
-## 6. Sound
+## 7. Sound
 
-- Use an **original score** at 110–130 BPM with clear transients (kick and percussion), so cuts land within a frame of an accent.
-- Add a riser into the bridge and one wide hit under the final card, with a tail long enough to hold it.
+- Use an **original score** at 110–130 BPM with clear transients (kick and percussion).
+- Give it a breath before the end: the drums stop for a beat or two under a riser, then **one wide hit** under the final card, with a tail long enough to hold it. The renderer finds that hit.
 - Never reuse another film's music or edit timing.
 
-## 7. Opening and ending
+## 8. Opening and ending
 
 - The **first half-second** is the most striking recognisable detail, not a logo.
 - The rush builds to the biggest image just before the bridge. The final card is a held, quiet reveal of the name.
 
-## 8. Quality gates
+## 9. Quality gates
 
 Check all of these before handing over:
 
 - [ ] 30+ different true details, each named correctly, with no invented text on signs or labels.
-- [ ] Every still is a native frame at the final ratio. No enlarged grid cells, and no warnings from `render.py` about small sources.
-- [ ] The motif is in the same spot and at the same size: `python3 scripts/arc_guide.py sheet` shows every curve on the cyan arc.
-- [ ] Cool and warm fields alternate, and grain and light are consistent.
+- [ ] Every still is a native frame at the final ratio. No enlarged grid cells, and no warnings from `render.py` about small or soft sources or found pictures that do not fill the frame.
+- [ ] One motif size for the whole film, chosen from the subject. `arc_guide.py sheet --size …` shows every curve on the cyan arc.
+- [ ] Found pictures are licensed for reuse and recorded privately, and they match the generated ones in light.
+- [ ] Colour walks in runs; no strobing pairs. The render reports its brightness step at cuts: keep the worst one under about 60 (0–255).
 - [ ] Titles are readable on the three brightest shots, at phone size.
-- [ ] Every still moves, and the 4–5 action shots show one clear action each.
-- [ ] Cuts land on the score. The opener and final card hold. Length is 20–30 s and the frame size matches the ratio.
+- [ ] The motif stays still across cuts; the 4–5 action shots show one clear action each.
+- [ ] The render reports **0 cuts off the beat grid** and a hit frame (or you pinned it). Length is 20–30 s and the frame size matches the ratio.
 - [ ] Faces appear only with permission. Prefer hands, backs and objects.

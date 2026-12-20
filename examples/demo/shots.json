@@ -22,6 +22,9 @@
     "en",
     "both"
   ],
+  "motif": {
+    "size": "medium"
+  },
   "music": "assets/score.wav",
   "shots": [
     {
@@ -36,7 +39,6 @@
         "sourceVertical": "assets/stills-vertical/01.jpg"
       },
       "prompt": "Arc Film silhouette, centred low in frame on a flat vermilion field, soft studio light.",
-      "motion": "push-in",
       "title_area": [
         0.22,
         0.12,
@@ -47,16 +49,15 @@
     {
       "id": "02",
       "title": {
-        "zh": "靛 · 穹顶",
-        "en": "INDIGO · DOME"
+        "zh": "赭 · 穹顶",
+        "en": "OCHRE · DOME"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/02.jpg",
         "sourceVertical": "assets/stills-vertical/02.jpg"
       },
-      "prompt": "Dome silhouette, centred low in frame on a flat indigo field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Dome silhouette, centred low in frame on a flat ochre field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -67,16 +68,15 @@
     {
       "id": "03",
       "title": {
-        "zh": "赭 · 圆环",
-        "en": "OCHRE · RING"
+        "zh": "琥珀 · 圆环",
+        "en": "AMBER · RING"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/03.jpg",
         "sourceVertical": "assets/stills-vertical/03.jpg"
       },
-      "prompt": "Ring silhouette, centred low in frame on a flat ochre field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Ring silhouette, centred low in frame on a flat amber field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -87,16 +87,15 @@
     {
       "id": "04",
       "title": {
-        "zh": "松 · 彩虹",
-        "en": "PINE · RAINBOW"
+        "zh": "杏 · 彩虹",
+        "en": "APRICOT · RAINBOW"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/04.jpg",
         "sourceVertical": "assets/stills-vertical/04.jpg"
       },
-      "prompt": "Rainbow silhouette, centred low in frame on a flat pine field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Rainbow silhouette, centred low in frame on a flat apricot field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -107,16 +106,15 @@
     {
       "id": "05",
       "title": {
-        "zh": "琥珀 · 拱门",
-        "en": "AMBER · ARCH"
+        "zh": "胭脂 · 拱门",
+        "en": "ROUGE · ARCH"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/05.jpg",
         "sourceVertical": "assets/stills-vertical/05.jpg"
       },
-      "prompt": "Arch silhouette, centred low in frame on a flat amber field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Arch silhouette, centred low in frame on a flat rouge field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -127,16 +125,15 @@
     {
       "id": "06",
       "title": {
-        "zh": "藏蓝 · 车轮",
-        "en": "NAVY · WHEEL"
+        "zh": "黛 · 车轮",
+        "en": "SLATE · WHEEL"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/06.jpg",
         "sourceVertical": "assets/stills-vertical/06.jpg"
       },
-      "prompt": "Wheel silhouette, centred low in frame on a flat navy field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Wheel silhouette, centred low in frame on a flat slate field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -147,16 +144,15 @@
     {
       "id": "07",
       "title": {
-        "zh": "胭脂 · 新月",
-        "en": "ROUGE · CRESCENT"
+        "zh": "青 · 新月",
+        "en": "TEAL · CRESCENT"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/07.jpg",
         "sourceVertical": "assets/stills-vertical/07.jpg"
       },
-      "prompt": "Crescent silhouette, centred low in frame on a flat rouge field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Crescent silhouette, centred low in frame on a flat teal field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -167,16 +163,15 @@
     {
       "id": "08",
       "title": {
-        "zh": "黛 · 镜头",
-        "en": "SLATE · LENS"
+        "zh": "松 · 镜头",
+        "en": "PINE · LENS"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/08.jpg",
         "sourceVertical": "assets/stills-vertical/08.jpg"
       },
-      "prompt": "Lens silhouette, centred low in frame on a flat slate field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Lens silhouette, centred low in frame on a flat pine field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -187,16 +182,15 @@
     {
       "id": "09",
       "title": {
-        "zh": "杏 · 日出",
-        "en": "APRICOT · SUNRISE"
+        "zh": "靛 · 日出",
+        "en": "INDIGO · SUNRISE"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/09.jpg",
         "sourceVertical": "assets/stills-vertical/09.jpg"
       },
-      "prompt": "Sunrise silhouette, centred low in frame on a flat apricot field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Sunrise silhouette, centred low in frame on a flat indigo field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -207,16 +201,15 @@
     {
       "id": "10",
       "title": {
-        "zh": "青 · 拱桥",
-        "en": "TEAL · BRIDGE"
+        "zh": "藏蓝 · 拱桥",
+        "en": "NAVY · BRIDGE"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/10.jpg",
         "sourceVertical": "assets/stills-vertical/10.jpg"
       },
-      "prompt": "Bridge silhouette, centred low in frame on a flat teal field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Bridge silhouette, centred low in frame on a flat navy field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -236,7 +229,6 @@
         "sourceVertical": "assets/stills-vertical/11.jpg"
       },
       "prompt": "Drum silhouette, centred low in frame on a flat vermilion field, soft studio light.",
-      "motion": "push-in",
       "title_area": [
         0.22,
         0.12,
@@ -247,16 +239,15 @@
     {
       "id": "12",
       "title": {
-        "zh": "靛 · 条纹",
-        "en": "INDIGO · STRIPES"
+        "zh": "赭 · 条纹",
+        "en": "OCHRE · STRIPES"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/12.jpg",
         "sourceVertical": "assets/stills-vertical/12.jpg"
       },
-      "prompt": "Stripes silhouette, centred low in frame on a flat indigo field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Stripes silhouette, centred low in frame on a flat ochre field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -267,16 +258,15 @@
     {
       "id": "13",
       "title": {
-        "zh": "赭 · 种子",
-        "en": "OCHRE · SEEDS"
+        "zh": "琥珀 · 种子",
+        "en": "AMBER · SEEDS"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/13.jpg",
         "sourceVertical": "assets/stills-vertical/13.jpg"
       },
-      "prompt": "Seeds silhouette, centred low in frame on a flat ochre field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Seeds silhouette, centred low in frame on a flat amber field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -287,16 +277,15 @@
     {
       "id": "14",
       "title": {
-        "zh": "松 · 穹顶",
-        "en": "PINE · DOME"
+        "zh": "杏 · 穹顶",
+        "en": "APRICOT · DOME"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/14.jpg",
         "sourceVertical": "assets/stills-vertical/14.jpg"
       },
-      "prompt": "Dome silhouette, centred low in frame on a flat pine field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Dome silhouette, centred low in frame on a flat apricot field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -307,16 +296,15 @@
     {
       "id": "15",
       "title": {
-        "zh": "琥珀 · 圆环",
-        "en": "AMBER · RING"
+        "zh": "胭脂 · 圆环",
+        "en": "ROUGE · RING"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/15.jpg",
         "sourceVertical": "assets/stills-vertical/15.jpg"
       },
-      "prompt": "Ring silhouette, centred low in frame on a flat amber field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Ring silhouette, centred low in frame on a flat rouge field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -327,16 +315,15 @@
     {
       "id": "16",
       "title": {
-        "zh": "藏蓝 · 彩虹",
-        "en": "NAVY · RAINBOW"
+        "zh": "黛 · 彩虹",
+        "en": "SLATE · RAINBOW"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/16.jpg",
         "sourceVertical": "assets/stills-vertical/16.jpg"
       },
-      "prompt": "Rainbow silhouette, centred low in frame on a flat navy field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Rainbow silhouette, centred low in frame on a flat slate field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -347,16 +334,15 @@
     {
       "id": "17",
       "title": {
-        "zh": "胭脂 · 拱门",
-        "en": "ROUGE · ARCH"
+        "zh": "青 · 拱门",
+        "en": "TEAL · ARCH"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/17.jpg",
         "sourceVertical": "assets/stills-vertical/17.jpg"
       },
-      "prompt": "Arch silhouette, centred low in frame on a flat rouge field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Arch silhouette, centred low in frame on a flat teal field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -367,16 +353,15 @@
     {
       "id": "18",
       "title": {
-        "zh": "黛 · 车轮",
-        "en": "SLATE · WHEEL"
+        "zh": "松 · 车轮",
+        "en": "PINE · WHEEL"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/18.jpg",
         "sourceVertical": "assets/stills-vertical/18.jpg"
       },
-      "prompt": "Wheel silhouette, centred low in frame on a flat slate field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Wheel silhouette, centred low in frame on a flat pine field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -387,16 +372,15 @@
     {
       "id": "19",
       "title": {
-        "zh": "杏 · 新月",
-        "en": "APRICOT · CRESCENT"
+        "zh": "靛 · 新月",
+        "en": "INDIGO · CRESCENT"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/19.jpg",
         "sourceVertical": "assets/stills-vertical/19.jpg"
       },
-      "prompt": "Crescent silhouette, centred low in frame on a flat apricot field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Crescent silhouette, centred low in frame on a flat indigo field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -407,16 +391,15 @@
     {
       "id": "20",
       "title": {
-        "zh": "青 · 镜头",
-        "en": "TEAL · LENS"
+        "zh": "藏蓝 · 镜头",
+        "en": "NAVY · LENS"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/20.jpg",
         "sourceVertical": "assets/stills-vertical/20.jpg"
       },
-      "prompt": "Lens silhouette, centred low in frame on a flat teal field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Lens silhouette, centred low in frame on a flat navy field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -436,7 +419,6 @@
         "sourceVertical": "assets/stills-vertical/21.jpg"
       },
       "prompt": "Sunrise silhouette, centred low in frame on a flat vermilion field, soft studio light.",
-      "motion": "push-in",
       "title_area": [
         0.22,
         0.12,
@@ -447,16 +429,15 @@
     {
       "id": "22",
       "title": {
-        "zh": "靛 · 拱桥",
-        "en": "INDIGO · BRIDGE"
+        "zh": "赭 · 拱桥",
+        "en": "OCHRE · BRIDGE"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/22.jpg",
         "sourceVertical": "assets/stills-vertical/22.jpg"
       },
-      "prompt": "Bridge silhouette, centred low in frame on a flat indigo field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Bridge silhouette, centred low in frame on a flat ochre field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -467,16 +448,15 @@
     {
       "id": "23",
       "title": {
-        "zh": "赭 · 鼓面",
-        "en": "OCHRE · DRUM"
+        "zh": "琥珀 · 鼓面",
+        "en": "AMBER · DRUM"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/23.jpg",
         "sourceVertical": "assets/stills-vertical/23.jpg"
       },
-      "prompt": "Drum silhouette, centred low in frame on a flat ochre field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Drum silhouette, centred low in frame on a flat amber field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -487,16 +467,15 @@
     {
       "id": "24",
       "title": {
-        "zh": "松 · 条纹",
-        "en": "PINE · STRIPES"
+        "zh": "杏 · 条纹",
+        "en": "APRICOT · STRIPES"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/24.jpg",
         "sourceVertical": "assets/stills-vertical/24.jpg"
       },
-      "prompt": "Stripes silhouette, centred low in frame on a flat pine field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Stripes silhouette, centred low in frame on a flat apricot field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -507,16 +486,15 @@
     {
       "id": "25",
       "title": {
-        "zh": "琥珀 · 种子",
-        "en": "AMBER · SEEDS"
+        "zh": "胭脂 · 种子",
+        "en": "ROUGE · SEEDS"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/25.jpg",
         "sourceVertical": "assets/stills-vertical/25.jpg"
       },
-      "prompt": "Seeds silhouette, centred low in frame on a flat amber field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Seeds silhouette, centred low in frame on a flat rouge field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -527,16 +505,15 @@
     {
       "id": "26",
       "title": {
-        "zh": "藏蓝 · 穹顶",
-        "en": "NAVY · DOME"
+        "zh": "黛 · 穹顶",
+        "en": "SLATE · DOME"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/26.jpg",
         "sourceVertical": "assets/stills-vertical/26.jpg"
       },
-      "prompt": "Dome silhouette, centred low in frame on a flat navy field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Dome silhouette, centred low in frame on a flat slate field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -547,16 +524,15 @@
     {
       "id": "27",
       "title": {
-        "zh": "胭脂 · 圆环",
-        "en": "ROUGE · RING"
+        "zh": "青 · 圆环",
+        "en": "TEAL · RING"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/27.jpg",
         "sourceVertical": "assets/stills-vertical/27.jpg"
       },
-      "prompt": "Ring silhouette, centred low in frame on a flat rouge field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Ring silhouette, centred low in frame on a flat teal field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -567,16 +543,15 @@
     {
       "id": "28",
       "title": {
-        "zh": "黛 · 彩虹",
-        "en": "SLATE · RAINBOW"
+        "zh": "松 · 彩虹",
+        "en": "PINE · RAINBOW"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/28.jpg",
         "sourceVertical": "assets/stills-vertical/28.jpg"
       },
-      "prompt": "Rainbow silhouette, centred low in frame on a flat slate field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Rainbow silhouette, centred low in frame on a flat pine field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -587,16 +562,15 @@
     {
       "id": "29",
       "title": {
-        "zh": "杏 · 拱门",
-        "en": "APRICOT · ARCH"
+        "zh": "靛 · 拱门",
+        "en": "INDIGO · ARCH"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/29.jpg",
         "sourceVertical": "assets/stills-vertical/29.jpg"
       },
-      "prompt": "Arch silhouette, centred low in frame on a flat apricot field, soft studio light.",
-      "motion": "push-in",
+      "prompt": "Arch silhouette, centred low in frame on a flat indigo field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -607,16 +581,15 @@
     {
       "id": "30",
       "title": {
-        "zh": "青 · 车轮",
-        "en": "TEAL · WHEEL"
+        "zh": "藏蓝 · 车轮",
+        "en": "NAVY · WHEEL"
       },
       "source": {
         "type": "image",
         "src": "assets/stills/30.jpg",
         "sourceVertical": "assets/stills-vertical/30.jpg"
       },
-      "prompt": "Wheel silhouette, centred low in frame on a flat teal field, soft studio light.",
-      "motion": "drift-left",
+      "prompt": "Wheel silhouette, centred low in frame on a flat navy field, soft studio light.",
       "title_area": [
         0.22,
         0.12,
@@ -636,7 +609,6 @@
         "sourceVertical": "assets/stills-vertical/31.jpg"
       },
       "prompt": "This Is silhouette, centred low in frame on a flat navy field, soft studio light.",
-      "motion": "push-in",
       "title_area": [
         0.22,
         0.12,
@@ -656,7 +628,6 @@
         "sourceVertical": "assets/stills-vertical/01.jpg"
       },
       "prompt": "Arc Film silhouette, centred low in frame on a flat vermilion field, soft studio light.",
-      "motion": "drift-left",
       "title_area": [
         0.22,
         0.12,

@@ -6,9 +6,10 @@ Use this workflow for a 20–30 second film about **anything**: a city, school, 
 
 | By | Done |
 | --- | --- |
-| 30 min | Research, the motif and the full shot list (`shots.json` draft) |
+| 30 min | Research, the motif and its size, the full shot list (`shots.json` draft), which shots are found and which generated |
 | 40 min | The first still generated and checked |
-| 75 min | Every still and the score |
+| 60 min | Found pictures downloaded, licensed and fitted (`arc_guide.py fit`) |
+| 75 min | Every generated still and the score |
 | 95 min | The 4–5 motion clips |
 | 120 min | Rendered, checked against `docs/STYLE.md` § 8, handed over |
 
@@ -35,13 +36,26 @@ Look across the real details for a shape that can recur naturally, then keep the
 
 The motif can be an arc, circle, arch, bowl, wheel, roofline, loop, or another repeated silhouette. Do not force a dome onto a subject whose real objects suggest a better shape. Do not use protected logos or proprietary designs beyond the rights and source images supplied or authorized by the user.
 
+Then choose **one motif size for the film** from the subject, as in STYLE § 2: `full` when the round thing is the whole world of the shot (horizons, domes, stadiums), `large` for wheels and tables, `medium` for things held in hands, `small` for coins and eggs in a wider place, or exact numbers. Write it into `shots.json` as `"motif": {"size": "…"}` and use the same value for the guide and the sheet. It does not change within a film.
+
 ## 3. Write the cut before generating
 
 - Build a 30–45-shot list for 20–30 seconds. Give every shot one different true detail, localized title, source/fact note, concrete single-image prompt, and camera/motion cue. Include enough visual variety that 30 facts do not become 30 near-identical pack shots.
 - Open with the most surprising recognizable detail in the first half-second. Let the middle accelerate through match cuts, then use a short “THIS IS / 这就是” bridge and a longer final subject/name reveal.
 - Create an original 20–30 second score, or use music the requester has permission to use. Never reuse music or edit timing from another film. Analyze the actual score and align cuts to its transients and pulse.
 
-## 4. Generate image and motion assets
+## 4. Find and generate the pictures
+
+Decide per shot: **found** or **generated** (STYLE § 3). Found pictures carry things that exist and read better real (landmarks, vehicles, the sky, period objects); generated stills carry the intimate and the specific. A typical film uses found pictures for a quarter to a third of its shots.
+
+**Found pictures.** The requester's own photos come first. Otherwise search sources whose licence allows reuse, with no sign-in: the Wikimedia Commons API (`commons.wikimedia.org/w/api.php`, read `extmetadata.LicenseShortName`), Openverse (`api.openverse.org/v1/images/?q=…&license=cc0,pdm,by,by-sa`) and NASA images (`images-api.nasa.gov`, public domain). Keep only public domain, CC0, CC BY and CC BY-SA, plus anything the requester licensed. Record title, author, licence and link for each in a private `sources.json` beside the project; it does not go into the film or any public repository.
+
+1. Download the original, at least 1600 px wide, into `work/assets/found/`.
+2. Run `python3 scripts/arc_guide.py fit work/assets/found/*.jpg --size <film size> --out work/fit`. It proposes the round thing as an `arc` and draws a preview: the cyan half-circle is where it thinks the curve is, the yellow box is what the film will show.
+3. Look at each preview once. If the circle is wrong, write the numbers yourself and check again with `--arc x,y,r`. Keep the photo only if `fit` says it **fills the frame** and is not enlarged much more than 1.5×. Otherwise take a wider photo. A must-have photo that is too tight can be widened with `edit_image` (keep the photo exactly, extend its surroundings), then fitted again: say so in the notes.
+4. In `shots.json` the shot's source becomes `{"type": "image", "src": "assets/found/….jpg", "arc": {"x": …, "y": …, "r": …}}`. Found video works the same way with `"type": "video"`.
+
+**Generated stills.**
 
 - Generate **one independent still per shot at the final frame ratio** (1920×1080 framing for 16:9 or 1080×1920 for 9:16). Keep lighting, camera distance, grain, motif placement, palette, and negative title area consistent; vary only the subject facts that matter.
 - Do not make one 2×2 or 3×3 image and enlarge its cells for final use. Each panel gets only a fraction of the source pixels. If a contact sheet is unavoidable, crop its native pixels first, apply optional Real-ESRGAN after cropping, use restrained sharpening and a small push, and disclose that missing detail cannot be reliably restored. Generate single-shot hero stills at the requested ratio whenever possible.
@@ -54,7 +68,7 @@ The motif can be an arc, circle, arch, bowl, wheel, roofline, loop, or another r
 On a Flowith cloud run, generate with the canvas tools exactly as below; these calls were run and checked on 2026-12-19 (the guide on three test stills: placement exact where the object can show the curve, quoted text correct, no faces). **Send only the fields shown. Leave every other field out: never send `""`.** An empty string is refused and nothing starts.
 
 ```jsonc
-// Once: put the arc guide on the canvas (python3 scripts/arc_guide.py guide --out work, then upload arc-guide-16x9.png).
+// Once: put the arc guide on the canvas (python3 scripts/arc_guide.py guide --size <film size> --out work, then upload arc-guide-16x9.png).
 // One still per shot, composed on the guide: about 50 credits and a minute, 2720×1530.
 edit_image {"title": "07 Red egg", "prompt": "<the shot> … Composition: the object's curved top edge sits exactly where the white half-disc is in image 1, same position and same size, centred low in the frame. Image 1 is only a layout guide: none of its grey or white may appear.", "sources": ["arc-guide-16x9.png"], "model": "gemini-nano-banana-3", "aspectRatio": "16:9", "resolution": "2k"}
 
@@ -71,26 +85,52 @@ get_task {"taskId": "…", "waitSeconds": 50}
 1. Generate **one** still first and look at it.
 2. Then start all the other stills and the score together, without waiting between calls.
 3. Wait on each `taskId` and download each result's `url` into `work/assets/` with `curl`. Render from those files.
-4. Run `python3 scripts/arc_guide.py sheet work/assets/stills/*`. It draws the target arc in cyan on every still. Regenerate a still **once** only if its curve misses the arc, its printed text is wrong, a face shows, or it belongs to the wrong era. Do not polish anything else.
+4. Run `python3 scripts/arc_guide.py sheet work/assets/stills/* --size <film size>`. It draws the target arc in cyan on every still. Regenerate a still **once** only if its curve misses the arc, its printed text is wrong, a face shows, or it belongs to the wrong era. Do not polish anything else.
 5. Use the still's `card` ref from step 1 as `startFrame` for the motion shots.
 6. If a call is refused, its message names the field. Fix only that field and send the call again.
 7. Pick a camera angle from which the object really shows the curve. A round table seen at table height is a flat line, so shoot it from above, or use the rim of the plate on it. Frame close enough that the curve fills the guide while the scene keeps true proportions: an egg in a baby's hand is a macro shot, not a giant egg.
 8. Short printed words come out right when quoted exactly (`the cover reads exactly "结婚证"`). Keep paragraphs of text off the frame.
 9. For real landmarks and products, add the reference photo cards to `sources` after the guide.
+10. To show a found picture on the canvas, bring it in from its link: `write {"path": "found/15 train wheel.jpg", "url": "https://…"}`.
+11. In the motion prompt, keep the camera still (`static camera, no zoom, no pan`): the film has one camera of its own, and the renderer steadies whatever drift is left.
 
 ## 5. Render in one command
+
+Always render with `scripts/render.py`. **Do not write your own renderer or patch a copy for one film**: what a film needs is a field in `shots.json`, and a private renderer brings back exactly the shake, flicker and off-beat cuts this one removes. If something is truly missing, change `render.py` itself and say so.
 
 Install Python dependencies and FFmpeg. Check the toolchain first with the code-only demo (no downloads, no outside media): `python3 scripts/make_demo.py && python3 scripts/render.py --language both`. Then run your project:
 
 ```bash
-python3 scripts/render.py --shots examples/your-project/shots.json --aspect 16:9 --language zh --out examples/your-project/outputs/film.mp4
+python3 scripts/render.py --shots work/shots.json --aspect 16:9 --language both,en --out work/outputs/film.mp4 --poster work/outputs/poster.jpg
 ```
 
-The command validates files, decodes the score, estimates a pulse, finds spectral-flux accents, and assigns ordered cuts near them while preserving a longer ending. OpenCV moves through video actions and still frames; each still receives a nonzero eased push/pan. It samples each title region for brightness and darkens that area automatically when the type needs more contrast. Pillow draws Chinese/English titles; FFmpeg exports H.264 with the score. Use `--aspect 9:16` with native portrait sources, `--language en` for English, or `--language both` for a two-line bilingual title. Use `--dry-run` to review timing, resolution, and missing-source warnings before rendering.
+`--language both,en` writes `film-both.mp4` and `film-en.mp4` in one pass. What the renderer does, in order:
+
+1. Fits the score's tempo, finds its hit, and puts every cut on the beat grid (STYLE § 1).
+2. Lays every picture on the motif: generated stills as composed, found pictures by their `arc`, clips onto their `still`.
+3. Steadies clips, runs one slow camera over the whole film, and levels brightness and colour between neighbours.
+4. Adds the titles and the vignette, and encodes H.264 with the score.
+
+It prints the beat, the number of cuts off the grid (should be 0), the hit frame and the brightness step at cuts, and writes them to `timing.json`. Use `--dry-run` to see the timing and warnings before rendering.
+
+The fields it reads, besides `title`, `source` and `outro`:
+
+| Field | Where | Meaning |
+| --- | --- | --- |
+| `motif` | top | `{"size": "full" / "large" / "medium" / "small"}` or `{"radius": …, "baseline": …}` |
+| `arc` | a shot's `source` | where a found picture's own circle is: `{"x", "y", "r"}` as fractions of its width/height/width |
+| `still` | a video shot | the still the clip was made from; the clip is lined up on it |
+| `from` | a video shot's `source` | start time in the clip, seconds |
+| `stabilize` | a video shot's `source` | `false` to leave a clip's camera alone |
+| `beats` | a shot | fix this shot's length in beats (0.5, 1, 2, 3 …) |
+| `hit` | top | seconds where the final card starts, or `false` |
+| `cutFrames` | top | your own cut list; snapped to the grid |
+| `camera` | top | `{"push": 0.04, "overscan": 0.02}` |
+| `grade` | top | `{"level": 0.6, "unify": 0.3}`; 0 turns either off |
 
 ## 6. Review and improve
 
 - Inspect a contact sheet and encoded frames from the opening, a bright title area, fastest cuts, moving shots, and ending.
-- Confirm every still visibly moves, bright-background titles remain legible, the named subject is recognizable and factually accurate, localized type has the right glyphs, English is at least 30 px in 1080p, and audio does not clip.
+- Confirm the motif holds still across cuts, the render reports 0 cuts off the grid, bright-background titles remain legible, the named subject is recognizable and factually accurate, localized type has the right glyphs, English is at least 30 px in 1080p, and audio does not clip.
 - Verify the duration is 20–30 seconds and the encoded dimensions match the chosen ratio. A successful encode does not replace visual review.
-- In delivery notes, list direct-use photos with provenance. If none appear directly, say so. Keep the MIT code license separate from font, model-generated-media, music, and third-party asset terms.
+- In delivery notes, say which shots are found pictures and that their licences are recorded in the private `sources.json`. If none appear directly, say so. Keep the MIT code license separate from font, model-generated-media, music, and third-party asset terms.

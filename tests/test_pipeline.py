@@ -24,6 +24,63 @@ class ArcPipelineTests(unittest.TestCase):
         self.assertTrue(all(b-a>=5 for a,b in zip(bounds,bounds[1:])))
         self.assertGreaterEqual(bounds[-1]-bounds[-2],30)
 
+    def test_every_cut_sits_on_the_beat_grid_and_the_final_card_on_the_hit(self):
+        fps=30;total=900;period=.5;phase=.1;dt=.01
+        env=np.zeros(3200,dtype=np.float32)
+        for t in np.arange(phase,32,period):env[int(t/dt)]=1
+        hit=826
+        bounds=arc.plan_cuts(37,total,fps,env,dt,period,phase,hit=hit)
+        self.assertEqual(len(bounds),38)
+        self.assertEqual(bounds[-2],hit)
+        grid={round((phase+k*period/2)*fps) for k in range(0,130)}
+        self.assertTrue(all(c in grid for c in bounds[1:-2]),bounds)
+        lengths=[b-a for a,b in zip(bounds,bounds[1:])]
+        self.assertGreaterEqual(lengths[0],36)            # the opener holds its title
+        self.assertTrue(30<=lengths[-2]<=60)               # the bridge sits in the breath
+        self.assertGreater(sum(lengths[1:8]),sum(lengths[-9:-2]))  # it speeds up
+
+    def test_hand_cut_frames_snap_to_the_grid(self):
+        env=np.zeros(3000,dtype=np.float32)
+        cuts=arc.plan_cuts(4,600,30,env,.01,.5,0,explicit=[0,44,97,200,600])
+        self.assertEqual(cuts,[0,45,98,202,600])  # half-beats at 7.5-frame steps, nearest one
+
+    def test_the_hit_is_the_first_strong_step_after_a_breath(self):
+        sr=22050;T=30
+        audio=np.zeros(sr*31,dtype=np.float32)
+        rng=np.random.default_rng(1)
+        for t in np.arange(0,25.5,.5):
+            i=int(t*sr);audio[i:i+2000]+=.6*np.hanning(4000)[2000:]   # drums until 25.5 s
+        audio[int(25.6*sr):int(27.6*sr)]+=.02*rng.normal(0,1,int(2.0*sr)).astype(np.float32)  # quiet breath
+        i=int(27.7*sr);audio[i:i+sr]+=.9*np.exp(-np.arange(sr)/sr*3).astype(np.float32)*np.sin(np.arange(sr)*.05)
+        env,dt,period,phase,bpm=arc.onset_curve(audio,sr=sr)
+        hit=arc.find_hit(audio,env,dt,T*30,30,sr)
+        self.assertIsNotNone(hit)
+        self.assertLessEqual(abs(hit-round(27.7*30)),1)
+
+    def test_levelling_pulls_neighbours_together_without_clipping(self):
+        dark=np.full((18,32,3),40,np.uint8);bright=np.full((18,32,3),200,np.uint8)
+        samples=[dark,bright,dark,bright,dark]
+        luts=arc.grade_luts(samples,.6,.3)
+        means=[float(arc.apply_lut(s,l).mean()) for s,l in zip(samples,luts)]
+        self.assertLess(max(abs(a-b) for a,b in zip(means,means[1:])),160-40)
+        for l in luts:
+            self.assertEqual((int(l[0,0]),int(l[255,0])),(0,255))   # black and white stay put
+
+    def test_a_found_photo_is_laid_on_the_motif_by_its_own_circle(self):
+        motif=(960.0,928.8,451.2)
+        P=arc.placement(2000,1500,1920,1080,motif,{'x':.5,'y':.6,'r':.2})
+        cx,cy,_=P@np.array([1000,900,1])
+        self.assertAlmostEqual(cx,960,places=3);self.assertAlmostEqual(cy,928.8,places=3)
+        self.assertAlmostEqual(P[0,0]*.2*2000,451.2,places=3)
+
+    def test_one_camera_keeps_the_motif_point_still(self):
+        motif=(960.0,928.8,451.2)
+        for f in (0,450,899):
+            C=arc.camera(f,900,motif,.04,.02)
+            x,y,_=C@np.array([960,928.8,1])
+            self.assertAlmostEqual(x,960,places=6);self.assertAlmostEqual(y,928.8,places=6)
+        self.assertLess(arc.camera(899,900,motif,.04,.02)[0,0]-arc.camera(0,900,motif,.04,.02)[0,0],.041)
+
     def test_bright_title_zones_receive_more_darkening(self):
         black=arc.scrim_opacity(.05)
         mid=arc.scrim_opacity(.45)
@@ -94,6 +151,10 @@ class ArcGuideTests(unittest.TestCase):
         g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g)
         self.assertEqual(g.geometry(1920,1080),(960,1080*.86,1920*.235))
         self.assertEqual(g.geometry(1080,1920),(540,1920*.80,1080*.36))
+        self.assertEqual(g.geometry(1920,1080,'full'),(960,1080*1.0,1920*.50))
+        self.assertEqual(g.geometry(1920,1080,'0.3,0.84'),(960,1080*.84,1920*.3))
+        self.assertEqual(g.geometry(1920,1080,{'size':'large','baseline':.9}),(960,1080*.9,1920*.36))
+        with self.assertRaises(ValueError):g.geometry(1920,1080,'huge')
         im=g.guide(1920,1080)
         cx,by,r=g.geometry(1920,1080)
         self.assertEqual(im.getpixel((int(cx),int(by-r/2))),(236,236,236))

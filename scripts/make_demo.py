@@ -13,19 +13,21 @@ import argparse, json, math, wave
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
+from arc_guide import geometry
 
 ROOT = Path(__file__).resolve().parents[1]
 SR = 44100
 BPM = 120.0
 SECONDS = 22.0
 
-# One colour field per shot, alternating cool and warm (index parity).
+# One colour field per shot. The palette walks in runs (warm, then cool, then back) so neighbouring shots stay close
+# and fast cuts do not strobe: docs/STYLE.md section 3.
 PALETTE = [
-    ('青', 'TEAL', (18, 92, 104)), ('朱', 'VERMILION', (178, 58, 38)),
-    ('靛', 'INDIGO', (34, 48, 112)), ('赭', 'OCHRE', (176, 112, 40)),
-    ('松', 'PINE', (28, 86, 62)), ('琥珀', 'AMBER', (196, 128, 30)),
-    ('藏蓝', 'NAVY', (20, 34, 74)), ('胭脂', 'ROUGE', (150, 36, 62)),
-    ('黛', 'SLATE', (52, 66, 84)), ('杏', 'APRICOT', (214, 132, 82)),
+    ('朱', 'VERMILION', (178, 58, 38)), ('赭', 'OCHRE', (176, 112, 40)),
+    ('琥珀', 'AMBER', (196, 128, 30)), ('杏', 'APRICOT', (214, 132, 82)),
+    ('胭脂', 'ROUGE', (150, 36, 62)), ('黛', 'SLATE', (52, 66, 84)),
+    ('青', 'TEAL', (18, 92, 104)), ('松', 'PINE', (28, 86, 62)),
+    ('靛', 'INDIGO', (34, 48, 112)), ('藏蓝', 'NAVY', (20, 34, 74)),
 ]
 FORMS = [
     ('穹顶', 'DOME'), ('圆环', 'RING'), ('彩虹', 'RAINBOW'), ('拱门', 'ARCH'),
@@ -90,12 +92,10 @@ def form_mask(kind: str, X, Y, cx, by, R) -> tuple[np.ndarray, np.ndarray]:
         return dots * smooth(r - R) * above, shade
     raise ValueError(kind)
 
-def still(kind: str, colour, w: int, h: int, seed: int) -> Image.Image:
+def still(kind: str, colour, w: int, h: int, seed: int, size='medium') -> Image.Image:
     rng = np.random.default_rng(seed)
     Y, X = np.mgrid[0:h, 0:w].astype(np.float32)
-    portrait = h > w
-    cx, by = w / 2, h * (.80 if portrait else .86)
-    R = w * (.36 if portrait else .235)
+    cx, by, R = geometry(w, h, size)
     base = np.array(colour, dtype=np.float32)
     # Colour field: a soft top-to-bottom falloff and a gentle glow behind the motif.
     field = base * (1.06 - .16 * (Y / h))[..., None]
@@ -146,7 +146,7 @@ def score(seconds: float = SECONDS) -> np.ndarray:
         env = np.minimum(1, k / .35) * np.minimum(1, (dur - k) / .4)
         return x / 4 * env
     bars = int(seconds / (beat * 4)) + 1
-    climax_end = 19.2  # bridge + final card after this
+    climax_end = 19.2  # the hit: the final card starts here, the bridge sits in the breath before it
     for b in range(bars):
         t0 = b * beat * 4; root = roots[b % 4]
         if t0 < climax_end:
@@ -155,7 +155,7 @@ def score(seconds: float = SECONDS) -> np.ndarray:
                 add(t0, note(root + (third if m == 3 else m), beat * 4, 'pad'), pan=(m - 6) / 12, gain=.10)
         for q in range(4):
             tb = t0 + q * beat
-            if tb >= climax_end: break
+            if tb >= climax_end - 2 * beat: break  # a one-second breath: only the riser, then the hit
             add(tb, kick(), gain=.95)
             if q in (1, 3): add(tb, clap(), pan=.1, gain=.26)
             add(tb, note(root - 12, beat * .9, 'bass'), gain=.42)
@@ -187,30 +187,32 @@ def main() -> int:
     p.add_argument('--out', default=str(ROOT / 'examples' / 'demo'))
     p.add_argument('--shots', type=int, default=32, help='Number of shots including the opener and the two closing cards.')
     p.add_argument('--no-vertical', action='store_true', help='Skip the 1080x1920 portrait stills.')
+    p.add_argument('--size', default='medium', help='Motif size for the whole film: full, large, medium, small or "radius,baseline".')
     a = p.parse_args()
     out = Path(a.out).resolve(); (out / 'assets' / 'stills').mkdir(parents=True, exist_ok=True)
     if not a.no_vertical: (out / 'assets' / 'stills-vertical').mkdir(parents=True, exist_ok=True)
     count = max(6, a.shots)
-    plan = [('SUNRISE', 1, '圆弧', 'ARC FILM')]
+    plan = [('SUNRISE', 0, '圆弧', 'ARC FILM')]
     for i in range(count - 3):
         zh, en = FORMS[i % len(FORMS)]
-        cz, ce, _ = PALETTE[(i + 2) % len(PALETTE)]
-        plan.append((en, (i + 2) % len(PALETTE), f'{cz} · {zh}', f'{ce} · {en}'))
-    plan += [('RING', 6, '这就是', 'THIS IS'), ('SUNRISE', 1, '圆弧', 'ARC FILM')]
+        ci = (i + 1) % len(PALETTE)
+        cz, ce, _ = PALETTE[ci]
+        plan.append((en, ci, f'{cz} · {zh}', f'{ce} · {en}'))
+    plan += [('RING', 9, '这就是', 'THIS IS'), ('SUNRISE', 0, '圆弧', 'ARC FILM')]
     shots = []
     for n, (kind, ci, zh, en) in enumerate(plan, 1):
         sid = f'{n:02d}'; colour = PALETTE[ci][2]
         reuse = n == len(plan)  # the final card is a bookend of the opener
         src = f'assets/stills/{"01" if reuse else sid}.jpg'
         if not reuse:
-            still(kind, colour, 1920, 1080, n).save(out / src, quality=94, subsampling=0)
+            still(kind, colour, 1920, 1080, n, a.size).save(out / src, quality=94, subsampling=0)
         entry = {'id': sid, 'title': {'zh': zh, 'en': en}, 'source': {'type': 'image', 'src': src},
                  'prompt': f'{en.split(" · ")[-1].title()} silhouette, centred low in frame on a flat {PALETTE[ci][1].lower()} field, soft studio light.',
-                 'motion': 'push-in' if n % 2 else 'drift-left', 'title_area': [0.22, 0.12, 0.56, 0.17]}
+                 'title_area': [0.22, 0.12, 0.56, 0.17]}
         if not a.no_vertical:
             vsrc = f'assets/stills-vertical/{"01" if reuse else sid}.jpg'
             if not reuse:
-                still(kind, colour, 1080, 1920, n + 100).save(out / vsrc, quality=94, subsampling=0)
+                still(kind, colour, 1080, 1920, n + 100, a.size).save(out / vsrc, quality=94, subsampling=0)
             entry['source']['sourceVertical'] = vsrc
         if n == len(plan): entry['outro'] = True
         shots.append(entry)
@@ -218,6 +220,7 @@ def main() -> int:
     manifest = {'project': 'arc-film demo (code-generated)', 'version': 1, 'durationSeconds': SECONDS, 'fps': 30,
                 'canvas': {'16:9': [1920, 1080], '9:16': [1080, 1920]},
                 'aspectRatios': ['16:9'] + ([] if a.no_vertical else ['9:16']), 'languages': ['zh', 'en', 'both'],
+                'motif': {'size': a.size},
                 'music': 'assets/score.wav', 'shots': shots}
     (out / 'shots.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(f'Demo ready: {out / "shots.json"} ({len(shots)} shots, {SECONDS:.0f} s score)')

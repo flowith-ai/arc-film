@@ -1,9 +1,9 @@
 {
   "name": "Arc Film",
   "slug": "arc-film",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "category": "video",
-  "description": "Create a 20–30 second beat-synced bilingual film about any subject from a researched shot list, generated stills/action clips, and original or licensed music.",
+  "description": "Create a 20–30 second beat-locked bilingual film about any subject from a researched shot list, licensed real photos and generated stills/action clips on one arc, and original or licensed music.",
   "license": "MIT (code and documentation). Example films: generated with Flowith models, not MIT. See README and THIRD-PARTY-LICENSES.md.",
   "inputs": {
     "subject": {
@@ -24,7 +24,7 @@
     "optionalReferencePhotos": {
       "type": "image[]",
       "required": false,
-      "rights": "Use as references unless direct-use permission is explicit."
+      "rights": "Direct use when the requester owns them or allows it; otherwise references only."
     },
     "shots": {
       "type": "json",
@@ -53,15 +53,26 @@
         "both"
       ],
       "default": "zh"
+    },
+    "motifSize": {
+      "type": "enum",
+      "values": [
+        "full",
+        "large",
+        "medium",
+        "small"
+      ],
+      "default": "medium",
+      "description": "One per film, chosen from the subject; or {radius, baseline}."
     }
   },
-  "command": "python3 scripts/render.py --shots <manifest> --aspect <16:9|9:16> --language <zh|en|both> --out <mp4>",
+  "command": "python3 scripts/render.py --shots <manifest> --aspect <16:9|9:16> --language <zh|en|both[,…]> --out <mp4> [--poster <jpg>]",
   "outputs": [
-    "H.264 MP4",
-    "timing.json",
-    "audio beat estimate",
-    "adaptive title scrim",
-    "animated stills"
+    "H.264 MP4 (one per language)",
+    "timing.json (tempo, hit, cuts, brightness steps)",
+    "poster JPEG",
+    "every cut on the beat grid",
+    "one camera, levelled shots"
   ],
   "community": "https://flowith.io/community/arc-film-one-word-one-promo-film",
   "demo": "python3 scripts/make_demo.py && python3 scripts/render.py --language both",
